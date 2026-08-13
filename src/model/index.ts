@@ -29,7 +29,6 @@ import BuildCreateArgs from "./Build/CreateArgs";
 import BuildAggregateArgs from "./Build/AggregateArgs";
 import BuildUpdateArgs from "./Build/UpdateArgs";
 import BuildDeleteArgs from "./Build/DeleteArgs";
-import ModelWhere from "./ModelWhere";
 import ReserveKeywords from "./ReserveKeywords";
 import BuildUpsertArgs from "./Build/UpsertArgs";
 import { AliasGenerate } from "./AliasGenerate";
@@ -177,21 +176,58 @@ abstract class Model<S extends SchemaShape = SchemaShape> {
     this.schema = (() => fields).bind(this);
   }
 
-  where(inColumn: string, where?: WhereArgs<S>) {
-    return new ModelWhere<S>(this, inColumn, where);
-  }
+  protected async beforeExecute(sql: string): Promise<string | void> {}
+  protected async afterExecute(result: any): Promise<any | void> {}
+  protected async beforeFind(args: FindArgs<S>): Promise<FindArgs<S> | void> {}
+  protected async afterFind(
+    results: FindResult<FindArgs<S>, S>,
+    args: FindArgs<S>,
+  ): Promise<FindResult<FindArgs<S>, S> | void> {}
+  protected async beforeCreate(
+    args: CreateArgs<S>,
+  ): Promise<CreateArgs<S> | void> {}
+  protected async afterCreate(
+    results: CreateResult<CreateArgs<S>, S>,
+    args: CreateArgs<S>,
+  ): Promise<CreateResult<CreateArgs<S>, S> | void> {}
+  protected async beforeUpdate(
+    args: UpdateArgs<S>,
+  ): Promise<UpdateArgs<S> | void> {}
+  protected async afterUpdate(
+    results: UpdateResult<UpdateArgs<S>, S>,
+    args: UpdateArgs<S>,
+  ): Promise<UpdateResult<UpdateArgs<S>, S> | void> {}
+  protected async beforeDelete(
+    args: DeleteArgs<S>,
+  ): Promise<DeleteArgs<S> | void> {}
+  protected async afterDelete(
+    results: DeleteResult<DeleteArgs<S>, S>,
+    args: DeleteArgs<S>,
+  ): Promise<DeleteResult<DeleteArgs<S>, S> | void> {}
+  protected async beforeAggregate(
+    args: AggregateArgs<S, any>,
+  ): Promise<AggregateArgs<S, any> | void> {}
+  protected async afterAggregate(
+    results: AggregateResult<AggregateArgs<S, any>, S>,
+    args: AggregateArgs<S, any>,
+  ): Promise<AggregateResult<AggregateArgs<S, any>, S> | void> {}
 
   async execute(sql: string, debug?: boolean) {
-    return this.xansql.execute(sql, debug);
+    sql = (await this.beforeExecute(sql)) ?? sql;
+    const result = await this.xansql.execute(sql, debug);
+    const d = await this.afterExecute(result);
+    return d ?? result;
   }
 
   async find<T extends FindArgs<S>>(
     args: ExactArgs<T, FindArgs<S>>,
   ): Promise<FindResult<T, S>[] | null> {
     try {
-      const build = new BuildFindArgs(args as any, this);
+      args = (await this.beforeFind(args)) ?? (args as any);
+      const build = new BuildFindArgs(args, this);
       const results = await build.results();
-      return results as any;
+      const d = await this.afterFind(results as any, args);
+      return d ?? (results as any);
     } catch (error) {
       throw error;
     }
@@ -221,11 +257,13 @@ abstract class Model<S extends SchemaShape = SchemaShape> {
     args: ExactArgs<T, AggregateArgs<S, T>>,
   ): Promise<AggregateResult<T, S>[] | null> {
     try {
+      args = (await this.beforeAggregate(args)) ?? (args as any);
       await this.xansql.XansqlTransaction.begin();
-      const build = new BuildAggregateArgs(args as any, this);
+      const build = new BuildAggregateArgs(args, this);
       const results = await build.results();
       await this.xansql.XansqlTransaction.commit();
-      return results as any;
+      const d = await this.afterAggregate(results as any, args);
+      return d ?? (results as any);
     } catch (error) {
       await this.xansql.XansqlTransaction.rollback();
       throw error;
@@ -237,11 +275,13 @@ abstract class Model<S extends SchemaShape = SchemaShape> {
   ): Promise<CreateResult<T, S>[] | null> {
     const useTransection = args.useTransection ?? true;
     try {
+      args = (await this.beforeCreate(args)) ?? (args as any);
       useTransection && (await this.xansql.XansqlTransaction.begin());
       const build = new BuildCreateArgs(args as any, this);
       const results = (await build.results()) as any;
       useTransection && (await this.xansql.XansqlTransaction.commit());
-      return results;
+      const d = await this.afterCreate(results, args);
+      return d ?? results;
     } catch (error) {
       useTransection && (await this.xansql.XansqlTransaction.rollback());
       throw error;
@@ -253,11 +293,13 @@ abstract class Model<S extends SchemaShape = SchemaShape> {
   ): Promise<UpdateResult<T, S>[] | null> {
     const useTransection = args.useTransection ?? true;
     try {
+      args = (await this.beforeUpdate(args)) ?? (args as any);
       useTransection && (await this.xansql.XansqlTransaction.begin());
       const build = new BuildUpdateArgs(args as any, this);
       const results = await build.results();
       useTransection && (await this.xansql.XansqlTransaction.commit());
-      return results as any;
+      const d = await this.afterUpdate(results as any, args);
+      return d ?? (results as any);
     } catch (error) {
       useTransection && (await this.xansql.XansqlTransaction.rollback());
       throw error;
@@ -285,11 +327,13 @@ abstract class Model<S extends SchemaShape = SchemaShape> {
   ): Promise<DeleteResult<T, S>[] | null> {
     const useTransection = args.useTransection ?? true;
     try {
+      args = (await this.beforeDelete(args)) ?? (args as any);
       useTransection && (await this.xansql.XansqlTransaction.begin());
       const build = new BuildDeleteArgs(args as any, this as any);
       const results = await build.results();
       useTransection && (await this.xansql.XansqlTransaction.commit());
-      return results as any;
+      const d = await this.afterDelete(results as any, args);
+      return d ?? (results as any);
     } catch (error) {
       useTransection && (await this.xansql.XansqlTransaction.rollback());
       throw error;

@@ -1,11 +1,11 @@
-import { Xansql } from '../src'
-import { XansqlBridgeDialect } from '@xansql/bridge';
+import { Xansql } from "../src";
+import { XansqlBridgeDialect } from "../src/dialects/bridge";
 // import { ProductCategorySchema, ProductMetaSchema, ProductModelSchema, UserModelMetaSchema, UserModelSchema } from './Schema';
 
 export const db = new Xansql({
-   // debug: true,
-   dialect: XansqlBridgeDialect("http://localhost:4000/data") as any,
-})
+  // debug: true,
+  dialect: XansqlBridgeDialect("http://localhost:4000/data") as any,
+});
 
 // export const UserModel = db.model("users", UserModelSchema)
 // export const ProductModel = db.model("products", ProductModelSchema)
