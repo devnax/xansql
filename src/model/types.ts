@@ -1,424 +1,381 @@
-import { Infer, XVType } from "xanv";
-import Model from ".";
-import XqlRelationMany from "../xt/fields/RelationMany";
-import XqlRelationOne from "../xt/fields/RelationOne";
-import { XqlField } from "../xt/types";
-import XqlIDField from "../xt/fields/IDField";
-import ModelWhere from "./ModelWhere";
-import { XansqlFileMeta } from "../core/types";
-import XqlFile from "../xt/fields/File";
+import type Model from "./Model";
+import type XQLField from "./fields/XQLField";
+import type XQLID from "./fields/XQLID";
+import type XQLMany from "./fields/XQLMany";
+import type XQLOne from "./fields/XQLOne";
 
-export type ModelRowObject<S extends SchemaShape> = {
-  [column in keyof S as S[column] extends XqlRelationMany<any>
-    ? never
-    : column]: S[column];
-};
+export type ModelConstructor = new () => Model;
+export type RelationConstructor<M = any> = new (...args: any[]) => M;
 
-export type ExactArgs<T, Shape> = T extends Shape
-  ? {
-      [K in keyof T]: K extends keyof Shape ? T[K] : never;
-    }
-  : never;
+export type Prettify<T> = { [K in keyof T]: T[K] } & {};
 
-export type SchemaShape = Record<string, XqlField>;
-export type ModelClass<M extends Model<any>> = new (...args: any[]) => M;
-export type Normalize<T> = T extends object ? { [K in keyof T]: T[K] } : T;
-
-export type SchemaAllColumns<S extends SchemaShape> = {
-  [column in keyof S as S[column] extends XqlRelationMany<any>
-    ? never
-    : column]: S[column];
-};
-
-export type IsRelationField<F extends XqlField> = F extends { isRelation: true }
-  ? true
-  : false;
-export type IsRelationOne<F extends XqlField> =
-  F extends XqlRelationOne<any> ? true : false;
-export type IsRelationMany<F extends XqlField> =
-  F extends XqlRelationMany<any> ? true : false;
-
-export type LimitArgs = {
-  take: number;
-  skip?: number;
-};
-
-export type OrderByArgs<S extends SchemaShape> = Normalize<{
-  [C in keyof S as S[C] extends XqlRelationMany<any> ? never : C]?:
-    | "asc"
-    | "desc";
-}>;
-
-// WHERE
-type WhereSubConditionComparableArgs<F extends XqlField> =
-  F extends XVType<number>
-    ? {
-        lt?: number | Date;
-        lte?: number | Date;
-        gt?: number | Date;
-        gte?: number | Date;
-        between?: [number | Date, number | Date];
-      }
-    : {};
-
-type WhereSubConditionStringArgs<F extends XqlField> =
-  F extends XVType<string>
-    ? {
-        contains?: string;
-        startsWith?: string;
-        endsWith?: string;
-        mode?: "default" | "insensitive";
-      }
-    : {};
-
-export type WhereSubConditionArgs<F extends XqlField> = {
-  is?: InferWhereValue<F> | null;
-  not?:
-    | InferWhereValue<F>
-    | null
-    | WhereSubConditionArgs<F>
-    | WhereSubConditionArgs<F>[];
-
-  in?: readonly InferWhereValue<F>[] | ModelWhere<any>;
-  notIn?: readonly InferWhereValue<F>[] | ModelWhere<any>;
-} & WhereSubConditionComparableArgs<F> &
-  WhereSubConditionStringArgs<F>;
-
-type InferWhereValue<F extends XVType<any>> = F extends { _type: infer R }
-  ? R
-  : never;
-type WhereColumnArgs<F extends XqlField> =
-  | InferWhereValue<F>
-  | WhereSubConditionArgs<F>
-  | WhereSubConditionArgs<F>[];
-type WhereLogicalArgs<S extends SchemaShape> = {
-  OR?: WhereObject<S> | WhereObject<S>[];
-  AND?: WhereObject<S> | WhereObject<S>[];
-  NOT?: WhereObject<S> | WhereObject<S>[];
-};
-type WhereObject<S extends SchemaShape> = Normalize<
-  {
-    [C in keyof S]?: S[C] extends { type: "relation-many"; schema: SchemaShape }
-      ? WhereObject<S[C]["schema"]> | WhereObject<S[C]["schema"]>[]
-      : S[C] extends { type: "relation-one"; schema: SchemaShape }
-        ?
-            | number
-            | null
-            | WhereSubConditionArgs<S[C]>
-            | WhereObject<S[C]["schema"]>
-            | (WhereSubConditionArgs<S[C]> | WhereObject<S[C]["schema"]>)[]
-        : WhereColumnArgs<S[C]>;
-  } & WhereLogicalArgs<S>
->;
-
-export type WhereArgs<S extends SchemaShape> =
-  | WhereObject<S>
-  | WhereObject<S>[];
-
-// SELECT ARGS
-export type SelectArgs<S extends SchemaShape = SchemaShape> = Normalize<{
-  [C in keyof S]?: S[C] extends { isRelation: true; schema: SchemaShape }
-    ? boolean | Normalize<FindArgs<S[C]["schema"]>>
-    : boolean;
-}>;
-
-// AGGREGATE ARGS
-
-export type AggregateFunctions = "count" | "sum" | "avg" | "min" | "max";
-export type AggregateArgsValue = {
-  [func in AggregateFunctions]?:
-    | boolean
-    | {
-        // alias?: string;
-        orderBy?: "asc" | "desc";
-        round?: number;
-        distinct?: boolean;
-      };
-};
-
-export type AggregateSelectArgs<S extends SchemaShape> = {
-  [C in keyof S as S[C] extends { isRelation: true }
-    ? never
-    : C]?: AggregateArgsValue;
-};
-
-export type AggregateGroupByArgs<S extends SchemaShape> =
-  (keyof SchemaAllColumns<S>)[];
-
-export type AggregateOrderBy<G extends AggregateGroupByArgs<any> | undefined> =
-  G extends Array<keyof any> ? { [K in G[number]]?: "asc" | "desc" } : never;
-
-export type AggregateArgs<
-  S extends SchemaShape,
-  T extends AggregateArgs<any, any>,
-> = {
-  groupBy?: AggregateGroupByArgs<S>;
-  orderBy?: AggregateOrderBy<T["groupBy"]>;
-  limit?: LimitArgs;
-  where?: WhereArgs<S>;
-  select: AggregateSelectArgs<S>;
-  debug?: boolean;
-};
-
-// FIND ARGS
-export type FindAggregateArgs<S extends SchemaShape> = Normalize<{
-  [K in keyof S as S[K] extends { type: "relation-many"; schema: SchemaShape }
-    ? K
-    : never]?: S[K] extends { type: "relation-many"; schema: SchemaShape }
-    ? Normalize<AggregateSelectArgs<S[K]["schema"]>>
+export type InferField<T> = T extends { readonly _valueType: infer U }
+  ? U
+  : T extends XQLField<infer U>
+    ? U
     : never;
-}>;
 
-// FIND ARGS
-export type FindDistinctArgs<S extends SchemaShape> =
-  (keyof SchemaAllColumns<S>)[];
-
-export type FindArgs<S extends SchemaShape> = Normalize<{
-  distinct?: Normalize<FindDistinctArgs<S>>;
-  where?: Normalize<WhereArgs<S>>;
-  select?: Normalize<SelectArgs<S>>;
-  limit?: LimitArgs;
-  orderBy?: OrderByArgs<S>;
-  aggregate?: FindAggregateArgs<S>;
-  debug?: boolean;
-}>;
-
-export type FindOneArgs<S extends SchemaShape> = {
-  distinct?: Normalize<FindDistinctArgs<S>>;
-  where?: Normalize<WhereArgs<S>>;
-  select?: SelectArgs<S>;
-  limit?: { skip: number };
-  orderBy?: OrderByArgs<S>;
-  aggregate?: FindAggregateArgs<S>;
-  debug?: boolean;
+export type InferSchema<T> = {
+  [K in keyof T]: InferField<T[K]>;
 };
 
-// CREATE ARGS
-export type CreateDataValue<F extends XqlField> =
-  F extends XqlRelationOne<any>
-    ? F extends { meta: { nullable: true } }
-      ? number | null
-      : number
-    : F extends {
-          type: "relation-many";
-          schema: SchemaShape;
-          targetColumn: string;
-        }
-      ? CreateArgs<Omit<F["schema"], F["targetColumn"]>>["data"]
-      : Infer<F>;
+export type Schema = Record<string, XQLField<any>>;
 
-export type CreateDataArgs<S extends SchemaShape> = Normalize<
-  {
-    [C in keyof S as S[C] extends XqlIDField
-      ? never
-      : S[C] extends XqlRelationMany<any>
-        ? never
-        : S[C]["meta"] extends { nullable: true }
-          ? never
-          : S[C]["meta"] extends { default: any }
-            ? never
-            : S[C]["meta"] extends { createdAt: true }
-              ? never
-              : S[C]["meta"] extends { updatedAt: true }
-                ? never
-                : C]: CreateDataValue<S[C]>;
-  } & {
-    [C in keyof S as S[C] extends XqlRelationMany<any>
-      ? C
-      : S[C]["meta"] extends { nullable: true }
-        ? C
-        : S[C]["meta"] extends { default: any }
-          ? C
-          : never]?: CreateDataValue<S[C]>;
-  }
+// Scalar vs relation helpers
+export type IsManyRelation<F> = F extends XQLMany<any> ? true : false;
+export type IsOneRelation<F> = F extends XQLOne<any> ? true : false;
+export type IsRelation<F> = F extends XQLMany<any> | XQLOne<any> ? true : false;
+
+export type RelationTargetSchema<F> = F extends { readonly _relationModel?: infer M }
+  ? M extends Model
+    ? M["schema"]
+    : Schema
+  : Schema;
+
+export type ScalarKeys<S extends Schema> = {
+  [K in keyof S]: S[K] extends XQLMany<any> ? never : K;
+}[keyof S] &
+  string;
+
+export type InferScalarSchema<S extends Schema> = Prettify<{
+  [K in keyof S as S[K] extends XQLMany<any> ? never : K]: InferField<S[K]>;
+}>;
+
+// Order & Limit
+export type OrderDirection = "asc" | "desc";
+
+export type OrderArgs<
+  S extends Schema,
+  Depth extends 1[] = [],
+> = Depth["length"] extends 5
+  ? Record<string, any>
+  : {
+      [K in keyof S]?: S[K] extends XQLMany<any> | XQLOne<any>
+        ? OrderArgs<RelationTargetSchema<S[K]>, [...Depth, 1]>
+        : OrderDirection;
+    };
+
+export type LimitArgs<
+  S extends Schema = Schema,
+  Depth extends 1[] = [],
+> = Depth["length"] extends 5
+  ? { take?: number; skip?: number }
+  : {
+      take?: number;
+      skip?: number;
+    } & {
+      [K in keyof S as S[K] extends XQLMany<any> ? K : never]?: LimitArgs<
+        RelationTargetSchema<S[K]>,
+        [...Depth, 1]
+      >;
+    };
+
+// Where
+type ComparableOps<V> = NonNullable<V> extends number | Date
+  ? {
+      lt?: NonNullable<V>;
+      lte?: NonNullable<V>;
+      gt?: NonNullable<V>;
+      gte?: NonNullable<V>;
+      between?: [NonNullable<V>, NonNullable<V>];
+    }
+  : {};
+
+type StringOps<V> = NonNullable<V> extends string
+  ? {
+      contains?: string;
+      startsWith?: string;
+      endsWith?: string;
+      mode?: "default" | "insensitive";
+    }
+  : {};
+
+export type WhereSubCondition<F extends XQLField<any>> = {
+  is?: InferField<F> | null;
+  not?:
+    | InferField<F>
+    | null
+    | WhereSubCondition<F>
+    | WhereSubCondition<F>[];
+  in?: readonly NonNullable<InferField<F>>[];
+  notIn?: readonly NonNullable<InferField<F>>[];
+} & ComparableOps<InferField<F>> &
+  StringOps<InferField<F>>;
+
+type WhereLogical<S extends Schema, Depth extends 1[]> = {
+  OR?: WhereArgs<S, Depth>;
+  AND?: WhereArgs<S, Depth>;
+  NOT?: WhereArgs<S, Depth>;
+};
+
+export type WhereObject<
+  S extends Schema,
+  Depth extends 1[] = [],
+> = Depth["length"] extends 5
+  ? Record<string, any>
+  : {
+      [K in keyof S]?: S[K] extends XQLMany<any>
+        ? WhereArgs<RelationTargetSchema<S[K]>, [...Depth, 1]>
+        : S[K] extends XQLOne<any>
+          ?
+              | number
+              | null
+              | WhereSubCondition<XQLField<number>>
+              | WhereObject<RelationTargetSchema<S[K]>, [...Depth, 1]>
+              | (
+                  | WhereSubCondition<XQLField<number>>
+                  | WhereObject<RelationTargetSchema<S[K]>, [...Depth, 1]>
+                )[]
+          :
+              | InferField<S[K]>
+              | WhereSubCondition<S[K]>
+              | WhereSubCondition<S[K]>[];
+    } & WhereLogical<S, Depth>;
+
+export type WhereArgs<S extends Schema, Depth extends 1[] = []> =
+  | WhereObject<S, Depth>
+  | WhereObject<S, Depth>[];
+
+// Select
+export type SelectArgs<
+  S extends Schema = Schema,
+  Depth extends 1[] = [],
+> = Depth["length"] extends 5
+  ? Record<string, any>
+  : {
+      [K in keyof S]?: S[K] extends XQLMany<any> | XQLOne<any>
+        ? boolean | SelectArgs<RelationTargetSchema<S[K]>, [...Depth, 1]>
+        : boolean;
+    };
+
+export type FindArgs<
+  S extends Schema = Schema,
+  Depth extends 1[] = [],
+> = Depth["length"] extends 5
+  ? Record<string, any>
+  : {
+      where?: WhereArgs<S, Depth>;
+      select?: SelectArgs<S, Depth>;
+      distinct?: boolean | ScalarKeys<S>[];
+      limit?: LimitArgs<S, Depth>;
+      order?: OrderArgs<S, Depth>;
+      group?: ScalarKeys<S>[];
+      debug?: boolean;
+    };
+
+export type FindOneArgs<S extends Schema = Schema> = Omit<
+  FindArgs<S>,
+  "limit"
+> & {
+  limit?: Omit<LimitArgs<S>, "take">;
+};
+
+export type FindByIdArgs<S extends Schema = Schema> = Omit<
+  FindArgs<S>,
+  "where" | "limit"
 >;
 
-export type CreateArgs<S extends SchemaShape> = {
-  data: CreateDataArgs<S> | CreateDataArgs<S>[];
-  select?: SelectArgs<S>;
-  useTransection?: boolean;
-  debug?: boolean;
-};
-
-// UPDATE ARGS
-export type UpdateRelationArgs<S extends SchemaShape> = Normalize<{
-  data: UpdateDataArgs<S>;
-  where?: Normalize<WhereArgs<S>>;
-}>;
-export type UpdateDataValue<F extends XqlField> =
-  F extends XqlRelationOne<any>
-    ? F extends { meta: { nullable: true } }
-      ? number | null
-      : number
-    : F extends { type: "relation-many"; schema: SchemaShape }
-      ? UpdateRelationArgs<F["schema"]>
-      : Infer<F>;
-
-export type UpdateDataArgs<S extends SchemaShape> = Normalize<{
-  [C in keyof S as S[C] extends XqlIDField
-    ? never
-    : S[C]["meta"] extends { create: true }
-      ? never
-      : S[C]["meta"] extends { update: true }
-        ? never
-        : C]?: UpdateDataValue<S[C]>;
-}>;
-
-export type UpdateArgs<S extends SchemaShape> = Normalize<{
-  data: UpdateDataArgs<S>;
-  where: Normalize<WhereArgs<S>>;
-  select?: SelectArgs<S>;
-  useTransection?: boolean;
-  debug?: boolean;
-}>;
-
-// UPSERT
-export type UpsertArgs<S extends SchemaShape> = {
-  create: CreateDataArgs<S>;
-  update: UpdateDataArgs<S>;
-  where: WhereArgs<S>;
-  select?: SelectArgs<S>;
-  useTransection?: boolean;
-  debug?: boolean;
-};
-
-// DELETE ARGS
-export type DeleteArgs<S extends SchemaShape> = {
-  where: WhereArgs<S>;
-  select?: SelectArgs<S>;
-  useTransection?: boolean;
-  debug?: boolean;
-};
-
-export type PaginateArgs<S extends SchemaShape> = Omit<FindArgs<S>, "limit"> & {
+export type PaginateArgs<S extends Schema = Schema> = Omit<
+  FindArgs<S>,
+  "limit"
+> & {
   page: number;
   perpage?: number;
 };
 
-// Fix FindResult so missing select returns full shape
-export type FindResultFullSchema<S extends SchemaShape> = {
-  [K in keyof S as S[K] extends { isRelation: true }
-    ? never
-    : K]: S[K] extends XqlFile
-    ? S[K] extends { meta: { nullable: true } }
-      ? XansqlFileMeta | null
-      : XansqlFileMeta
-    : Infer<S[K]>;
-};
-
-export type FindResultColumnMap<
-  T extends FindArgs<any>,
-  S extends SchemaShape,
+export type PaginateResult<
+  S extends Schema,
+  T extends { select?: any } | undefined = undefined,
 > = {
-  [K in keyof T["select"] & keyof S as T["select"][K] extends any
-    ? S[K] extends { isRelation: true }
-      ? never
-      : K
-    : never]: true;
+  total: number;
+  page: number;
+  perpage: number;
+  pages: number;
+  results: FindResult<S, T>[];
 };
 
-export type FindResultMap<
-  T extends FindArgs<any> | FindOneArgs<any>,
-  S extends SchemaShape,
-> = {
-  [C in keyof S as S[C] extends XqlIDField ? C : never]: number;
-} & {
-  [K in keyof T["select"] & keyof S as T["select"][K] extends any
-    ? K
-    : never]: S[K] extends { type: "relation-many"; schema: SchemaShape }
-    ? T["select"][K] extends FindArgs<any>
-      ? keyof T["select"][K] extends never
-        ? Normalize<FindResultFullSchema<S[K]["schema"]>>
-        : FindResult<T["select"][K], S[K]["schema"]>[]
-      : Normalize<FindResultFullSchema<S[K]["schema"]>>[]
-    : S[K] extends { type: "relation-one"; schema: SchemaShape }
-      ? T["select"][K] extends FindArgs<any>
-        ? keyof T["select"][K] extends never
-          ? Normalize<FindResultFullSchema<S[K]["schema"]>>
-          : FindResult<T["select"][K], S[K]["schema"]>
-        : Normalize<FindResultFullSchema<S[K]["schema"]>>
-      : S[K] extends XqlFile
-        ? S[K] extends { meta: { nullable: true } }
-          ? XansqlFileMeta | null
-          : XansqlFileMeta
-        : Infer<S[K]>;
-};
+// Result inference
+type SelectedRelationResult<
+  TargetS extends Schema,
+  Val,
+  Depth extends 1[],
+> = Val extends true
+  ? InferScalarSchema<TargetS>
+  : Val extends SelectArgs<TargetS>
+    ? FindResult<TargetS, { select: Val }, Depth>
+    : InferScalarSchema<TargetS>;
 
-type FindResultAggregate<T extends FindArgs<any> | FindOneArgs<any>> =
-  keyof T["aggregate"] extends never
-    ? {}
-    : {
-        aggregate: {
-          [RC in keyof T["aggregate"]]: keyof T["aggregate"][RC] extends never
-            ? never
-            : {
-                [RF in keyof T["aggregate"][RC] as keyof T["aggregate"][RC][RF] extends never
-                  ? never
-                  : `${keyof T["aggregate"][RC][RF] & string}_${RF & string}`]: number;
-              };
-        };
-      };
+type TruthySelectKeys<TSelect> = {
+  [K in keyof TSelect]: TSelect[K] extends false | undefined | never ? never : K;
+}[keyof TSelect];
 
 export type FindResult<
-  T extends FindArgs<any> | FindOneArgs<any>,
-  S extends SchemaShape,
-> = Normalize<
-  keyof T["select"] extends never
-    ? Normalize<FindResultFullSchema<S> & FindResultAggregate<T>>
-    : Normalize<FindResultMap<T, S>> & FindResultAggregate<T>
->;
+  S extends Schema,
+  T extends { select?: any } | undefined = undefined,
+  Depth extends 1[] = [],
+> = Depth["length"] extends 5
+  ? Record<string, any>
+  : T extends { select: infer TSelect }
+    ? TSelect extends Record<string, any>
+      ? [TruthySelectKeys<TSelect>] extends [never]
+        ? InferScalarSchema<S>
+        : Prettify<{
+            [K in keyof TSelect & keyof S as TSelect[K] extends
+              | false
+              | undefined
+              ? never
+              : K]: S[K] extends XQLMany<any>
+              ? SelectedRelationResult<
+                  RelationTargetSchema<S[K]>,
+                  TSelect[K],
+                  [...Depth, 1]
+                >[]
+              : S[K] extends XQLOne<any>
+                ? null extends InferField<S[K]>
+                  ? SelectedRelationResult<
+                      RelationTargetSchema<S[K]>,
+                      TSelect[K],
+                      [...Depth, 1]
+                    > | null
+                  : SelectedRelationResult<
+                      RelationTargetSchema<S[K]>,
+                      TSelect[K],
+                      [...Depth, 1]
+                    >
+                : InferField<S[K]>;
+          }>
+      : InferScalarSchema<S>
+    : InferScalarSchema<S>;
 
-export type CreateResult<
-  T extends CreateArgs<any>,
-  S extends SchemaShape,
-> = Normalize<
-  keyof T["select"] extends never
-    ? Normalize<FindResultFullSchema<S>>
-    : FindResultMap<{ select: T["select"] }, S>
->;
+// Aggregate
+export type AggregateFunction = "count" | "sum" | "avg" | "min" | "max";
 
-export type UpdateResult<
-  T extends UpdateArgs<any>,
-  S extends SchemaShape,
-> = Normalize<
-  keyof T["select"] extends never
-    ? Normalize<FindResultFullSchema<S>>
-    : FindResultMap<{ select: T["select"] }, S>
->;
+export type AggregateFieldArgs = {
+  [func in AggregateFunction]?: boolean;
+};
 
-export type UpsertResult<
-  T extends UpsertArgs<any>,
-  S extends SchemaShape,
-> = Normalize<
-  keyof T["select"] extends never
-    ? Normalize<FindResultFullSchema<S>>
-    : FindResultMap<T, S>
->;
+export type AggregateSelectArgs<S extends Schema> = {
+  [K in ScalarKeys<S>]?: AggregateFieldArgs;
+};
 
-export type DeleteResult<
-  T extends DeleteArgs<any>,
-  S extends SchemaShape,
-> = Normalize<
-  keyof T["select"] extends never
-    ? Normalize<FindResultFullSchema<S>>
-    : FindResultMap<{ select: T["select"] }, S>
->;
+export type AggregateArgs<S extends Schema = Schema> = {
+  where?: WhereArgs<S>;
+  select: AggregateSelectArgs<S>;
+  group?: ScalarKeys<S>[];
+  order?: { [K in ScalarKeys<S>]?: OrderDirection };
+  limit?: LimitArgs;
+  debug?: boolean;
+};
 
-export type AggregateResultGroupBy<
-  T extends AggregateGroupByArgs<any> | undefined,
-  S extends SchemaShape,
-> =
-  T extends Array<keyof any>
-    ? { [K in T[number] & keyof S as K extends any ? K : never]: Infer<S[K]> }
-    : never;
+type AggregateGroupResult<
+  S extends Schema,
+  TGroup,
+> = TGroup extends readonly (infer K)[]
+  ? {
+      [P in K & keyof S]: InferField<S[P]>;
+    }
+  : {};
 
 export type AggregateResult<
-  T extends AggregateArgs<any, any>,
-  S extends SchemaShape,
-> = Normalize<
-  AggregateResultGroupBy<T["groupBy"], S> & {
-    [RF in keyof T["select"] as keyof T["select"][RF] extends never
-      ? never
-      : `${keyof T["select"][RF] & string}_${RF & string}`]: number;
+  S extends Schema,
+  T extends AggregateArgs<S>,
+> = Prettify<
+  AggregateGroupResult<S, T["group"]> & {
+    [Col in keyof T["select"] & string as T["select"][Col] extends Record<
+      string,
+      any
+    >
+      ? {
+          [Fn in keyof T["select"][Col] & string]: T["select"][Col][Fn] extends true
+            ? `${Fn}_${Col}`
+            : never;
+        }[keyof T["select"][Col] & string]
+      : never]: number;
   }
 >;
+
+// Create
+type IsOptionalOnCreate<F> = F extends XQLID
+  ? true
+  : F extends XQLMany<any>
+    ? true
+    : F extends { readonly _optionalCreate?: true }
+      ? true
+      : null extends InferField<F>
+        ? true
+        : false;
+
+type RelationManyBackRef<F> = F extends XQLMany<any, infer K> ? K : never;
+
+type NestedCreateInput<F, Depth extends 1[]> = Omit<
+  CreateDataInput<RelationTargetSchema<F>, [...Depth, 1]>,
+  RelationManyBackRef<F>
+>;
+
+type CreateFieldValue<F, Depth extends 1[]> = F extends XQLMany<any, any>
+  ? Depth["length"] extends 5
+    ? Record<string, any> | Record<string, any>[]
+    : NestedCreateInput<F, Depth> | NestedCreateInput<F, Depth>[]
+  : InferField<F>;
+
+export type CreateDataInput<
+  S extends Schema,
+  Depth extends 1[] = [],
+> = Depth["length"] extends 5
+  ? Record<string, any>
+  : Prettify<
+      {
+        [K in keyof S as IsOptionalOnCreate<S[K]> extends true
+          ? never
+          : K]: CreateFieldValue<S[K], Depth>;
+      } & {
+        [K in keyof S as IsOptionalOnCreate<S[K]> extends true
+          ? K
+          : never]?: CreateFieldValue<S[K], Depth>;
+      }
+    >;
+
+export type CreateArgs<S extends Schema = Schema> = {
+  data: CreateDataInput<S> | CreateDataInput<S>[];
+  select?: SelectArgs<S>;
+  transaction?: boolean;
+  debug?: boolean;
+};
+
+// Update
+export type UpdateManyArgs<
+  S extends Schema,
+  Depth extends 1[] = [],
+> = {
+  data: UpdateDataInput<S, Depth>;
+  where?: WhereArgs<S, Depth>;
+};
+
+export type UpdateDataInput<
+  S extends Schema,
+  Depth extends 1[] = [],
+> = Depth["length"] extends 5
+  ? Record<string, any>
+  : Prettify<{
+      [K in keyof S as S[K] extends XQLID ? never : K]?: S[K] extends XQLMany<any>
+        ? UpdateManyArgs<RelationTargetSchema<S[K]>, [...Depth, 1]>
+        : InferField<S[K]>;
+    }>;
+
+export type UpdateArgs<S extends Schema = Schema> = {
+  data: UpdateDataInput<S>;
+  where: WhereArgs<S>;
+  select?: SelectArgs<S>;
+  transaction?: boolean;
+  debug?: boolean;
+};
+
+// Delete
+export type DeleteArgs<S extends Schema = Schema> = {
+  where: WhereArgs<S>;
+  select?: SelectArgs<S>;
+  transaction?: boolean;
+  debug?: boolean;
+};
+
+export type CreateData<M extends Model> = CreateDataInput<M["schema"]>;

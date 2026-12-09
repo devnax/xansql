@@ -4,6 +4,9 @@
   "main": "./index.cjs",
   "module": "./index.js",
   "types": "./index.d.ts",
+  "bin": {
+    "xansql": "./dist/cli/index.js"
+  },
   "type": "module",
   "description": "A modern, lightweight and type-safe SQL ORM for Node.js and TypeScript.",
   "author": "Devnax",
@@ -18,11 +21,20 @@
   },
   "scripts": {
     "dev": "xanix dev",
-    "build": "tsc"
+    "watch": "tsc --watch --preserveWatchOutput",
+    "build": "tsc",
+    "xansql": "node src/cli/index.ts"
   },
   "dependencies": {
+    "@clack/prompts": "^1.9.0",
+    "chalk": "^6.0.1",
+    "commander": "^15.1.0",
+    "httpseal": "^1.0.1",
+    "jiti": "^2.7.0",
+    "ora": "^10.0.0",
+    "picocolors": "^1.1.1",
     "securequ": "^1.1.31",
-    "xanix": "^1.1.6",
+    "xanix": "^1.1.7",
     "xanout": "^1.0.10",
     "xanv": "^1.1.31"
   },
@@ -38,7 +50,6 @@
     "dotenv": "^16.5.0",
     "express": "^5.1.0",
     "faker": "^6.6.6",
-    "makepack": "^1.7.28",
     "mysql2": "^3.23.2",
     "pg": "^8.23.0",
     "react": "^19.1.0",
@@ -53,10 +64,9 @@
       "require": "./index.cjs",
       "types": "./index.d.ts"
     },
-    "./dialects/*": {
-      "import": "./dialects/*/index.js",
-      "require": "./dialects/*/index.cjs",
-      "types": "./dialects/*/index.d.ts"
+    "./dialect/*": {
+      "import": "./dialect/*/index.js",
+      "types": "./dialect/*/index.d.ts"
     }
   }
 }

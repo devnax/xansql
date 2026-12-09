@@ -7,5 +7,6 @@ uploads
 package-lock.json
 yarn.lock
 bun.lock
-/src/dialect
 .xanix
+dist
+/xansql
