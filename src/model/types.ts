@@ -21,10 +21,12 @@ export type InferSchema<T> = {
 
 export type Schema = Record<string, XQLField<any>>;
 
+export type XQLOneLike = Omit<XQLOne<any>, "_valueType">;
+
 // Scalar vs relation helpers
 export type IsManyRelation<F> = F extends XQLMany<any> ? true : false;
-export type IsOneRelation<F> = F extends XQLOne<any> ? true : false;
-export type IsRelation<F> = F extends XQLMany<any> | XQLOne<any> ? true : false;
+export type IsOneRelation<F> = F extends XQLOneLike ? true : false;
+export type IsRelation<F> = F extends XQLMany<any> | XQLOneLike ? true : false;
 
 export type RelationTargetSchema<F> = F extends { readonly _relationModel?: infer M }
   ? M extends Model
@@ -50,7 +52,7 @@ export type OrderArgs<
 > = Depth["length"] extends 5
   ? Record<string, any>
   : {
-      [K in keyof S]?: S[K] extends XQLMany<any> | XQLOne<any>
+      [K in keyof S]?: S[K] extends XQLMany<any> | XQLOneLike
         ? OrderArgs<RelationTargetSchema<S[K]>, [...Depth, 1]>
         : OrderDirection;
     };
@@ -116,7 +118,7 @@ export type WhereObject<
   : {
       [K in keyof S]?: S[K] extends XQLMany<any>
         ? WhereArgs<RelationTargetSchema<S[K]>, [...Depth, 1]>
-        : S[K] extends XQLOne<any>
+        : S[K] extends XQLOneLike
           ?
               | number
               | null
@@ -143,7 +145,7 @@ export type SelectArgs<
 > = Depth["length"] extends 5
   ? Record<string, any>
   : {
-      [K in keyof S]?: S[K] extends XQLMany<any> | XQLOne<any>
+      [K in keyof S]?: S[K] extends XQLMany<any> | XQLOneLike
         ? boolean | SelectArgs<RelationTargetSchema<S[K]>, [...Depth, 1]>
         : boolean;
     };
@@ -230,7 +232,7 @@ export type FindResult<
                   TSelect[K],
                   [...Depth, 1]
                 >[]
-              : S[K] extends XQLOne<any>
+              : S[K] extends XQLOneLike
                 ? null extends InferField<S[K]>
                   ? SelectedRelationResult<
                       RelationTargetSchema<S[K]>,

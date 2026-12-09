@@ -133,7 +133,7 @@ class CreateExecutor {
           throw new Error(
             `Foreign key "${col}" in "${this.model.table}" is required.`,
           );
-        } else if (isOneField(field) && field.meta.nullable) {
+        } else if (field.meta.nullable) {
           resolved = null;
         } else {
           resolved = undefined;

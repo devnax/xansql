@@ -18,18 +18,27 @@ class XQLOne<M = any> extends XQLField<number> {
     this.index();
   }
 
-  column(name: string) {
-    this.columnName = name;
+  column<Self extends Omit<XQLOne<any>, "_valueType">>(
+    this: Self,
+    name: string,
+  ): Self {
+    (this as unknown as XQLOne<any>).columnName = name;
     return this;
   }
 
-  onDelete(action: ReferentialAction) {
-    this.onDeleteAction = action;
+  onDelete<Self extends Omit<XQLOne<any>, "_valueType">>(
+    this: Self,
+    action: ReferentialAction,
+  ): Self {
+    (this as unknown as XQLOne<any>).onDeleteAction = action;
     return this;
   }
 
-  onUpdate(action: ReferentialAction) {
-    this.onUpdateAction = action;
+  onUpdate<Self extends Omit<XQLOne<any>, "_valueType">>(
+    this: Self,
+    action: ReferentialAction,
+  ): Self {
+    (this as unknown as XQLOne<any>).onUpdateAction = action;
     return this;
   }
 }

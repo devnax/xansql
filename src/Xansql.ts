@@ -19,6 +19,19 @@ export type {
 
 export const XANSQL_INSTANCE = Symbol.for("xansql.instance");
 
+async function loadServerHttpseal(): Promise<typeof import("httpseal/server")> {
+  const pkg = "httpseal/server";
+  try {
+    return await import(/* @vite-ignore */ pkg);
+  } catch (err: any) {
+    if (err?.code !== "ERR_MODULE_NOT_FOUND") throw err;
+    const jitiPkg = "jiti";
+    const { createJiti } = await import(/* @vite-ignore */ jitiPkg);
+    const jiti = createJiti(process.cwd());
+    return (await jiti.import(pkg)) as typeof import("httpseal/server");
+  }
+}
+
 class Xansql {
   readonly [XANSQL_INSTANCE] = true;
   #models = new Map<string, Model>();
@@ -85,8 +98,7 @@ class Xansql {
       if (!this.#config.file) {
         throw new Error("File config is not configured in Xansql config.");
       }
-      const pkg = "httpseal/server";
-      const { Router } = await import(/* @vite-ignore */ pkg);
+      const { Router } = await loadServerHttpseal();
       this.#bridge.fileRunner = new Router("/", { file: this.#config.file });
     }
     return this.#bridge.fileRunner!;
@@ -129,11 +141,11 @@ class Xansql {
     }
 
     if (!this.#bridge.server) {
-      const pkg = "httpseal/server";
-      const { Router } = await import(/* @vite-ignore */ pkg);
+      const { Router } = await loadServerHttpseal();
       const { basepath, authorized } = this.#config.bridge;
       const router: ServerRouter = new Router(basepath, {
         file: this.#config.file ?? "./uploads",
+        secureCookies: request.url.startsWith("https://"),
       });
 
       if (authorized) {

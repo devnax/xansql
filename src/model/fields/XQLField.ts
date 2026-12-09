@@ -80,13 +80,13 @@ class XQLField<T = unknown> {
     return this as this & { readonly _optionalCreate?: true };
   }
 
-  unique() {
-    this.meta.unique = true;
+  unique<Self extends Omit<XQLField<any>, "_valueType">>(this: Self): Self {
+    (this as unknown as XQLField<any>).meta.unique = true;
     return this;
   }
 
-  index() {
-    this.meta.indexed = true;
+  index<Self extends Omit<XQLField<any>, "_valueType">>(this: Self): Self {
+    (this as unknown as XQLField<any>).meta.indexed = true;
     return this;
   }
 
@@ -99,7 +99,8 @@ class XQLField<T = unknown> {
     }
 
     if (value === undefined) {
-      if (this.meta.hasDefault || this.meta.kind === "id") return;
+      if (this.meta.nullable || this.meta.hasDefault || this.meta.kind === "id")
+        return;
       throw new Error(`${label} is required`);
     }
 

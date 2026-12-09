@@ -1,6 +1,8 @@
 import XQLField, { SUBSCRIBE } from "./XQLField";
 
 class XQLID extends XQLField<number> {
+  declare readonly _isId: true;
+
   constructor() {
     super("id");
     this.meta.primary = true;
