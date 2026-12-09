@@ -5,4 +5,7 @@ db.sqlite*
 .db
 uploads
 package-lock.json
+yarn.lock
+bun.lock
 /src/dialect
+.xanix
