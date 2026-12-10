@@ -105,7 +105,6 @@ export async function runInit(
     replicas: opts.replicas,
     hooks: opts.hooks,
     debug: opts.debug,
-    validate: opts.validate,
   };
   let starterModel = opts.starterModel;
   let overwrite = Boolean(opts.overwrite);
@@ -442,14 +441,9 @@ export async function runInit(
         ],
         "round-robin",
       );
-      const sync = await promptConfirm(
-        "Auto-sync writes to replicas on commit (sync: true)?",
-        true,
-      );
       templateOpts.replicas = {
         count: Number(countRaw),
         strategy,
-        sync,
       };
     }
 

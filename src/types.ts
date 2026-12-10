@@ -18,10 +18,6 @@ export type XansqlReplicaConfig =
   | {
       read: Dialect[];
       strategy?: XansqlReplicaStrategy;
-      fallbackToPrimary?: boolean;
-      sync?: boolean;
-      syncRetries?: number;
-      strictSync?: boolean;
     };
 
 export type XansqlCacheAdapter = {
@@ -239,7 +235,6 @@ export type XansqlConfig = {
   replicas?: XansqlReplicaConfig;
   file?: string | FileHooks;
   debug?: boolean | ((log: XansqlQueryLog) => void);
-  validate?: boolean;
   tablePrefix?: string;
   idleTimeout?: number;
   migrations?: XansqlMigrationsConfig;

@@ -1,6 +1,6 @@
 {
   "name": "xansql",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "The full-stack, zero-codegen TypeScript SQL ORM for SQLite, MySQL, and PostgreSQL — featuring declarative relations, schema migrations, query caching, dynamic sharding, read replicas, realtime SSE/WebSocket query buckets, schema transforms, lifecycle hooks, file uploads, and an encrypted browser RPC bridge.",
   "type": "module",
   "main": "./dist/index.js",

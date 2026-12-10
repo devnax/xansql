@@ -24,7 +24,6 @@ export type InitShardsOptions = {
 export type InitReplicasOptions = {
   count?: number;
   strategy?: "round-robin" | "random";
-  sync?: boolean;
 };
 
 export type InitTemplateOptions = {
@@ -49,7 +48,6 @@ export type InitTemplateOptions = {
   replicas?: boolean | InitReplicasOptions;
   hooks?: boolean;
   debug?: boolean;
-  validate?: boolean;
 };
 
 function defaultSqlitePath(dbDir: string, dbName: string): string {
@@ -231,13 +229,12 @@ function buildReplicasBlock(
     options.replicas === true ? {} : options.replicas;
   const count = Math.max(1, cfg.count ?? 1);
   const strategy = cfg.strategy ?? "round-robin";
-  const sync = cfg.sync ?? true;
 
   const nodes = Array.from({ length: count }, (_, idx) =>
     `      ${buildLabeledDialectCall(dbDir, `replica_${idx + 1}`, engine, options)},`,
   ).join("\n");
 
-  return `replicas: {\n    read: [\n${nodes}\n    ],\n    strategy: ${JSON.stringify(strategy)},\n    fallbackToPrimary: true,\n    sync: ${sync},\n  },`;
+  return `replicas: {\n    read: [\n${nodes}\n    ],\n    strategy: ${JSON.stringify(strategy)},\n  },`;
 }
 
 function buildHooksBlock(): string {
@@ -307,9 +304,6 @@ export function buildConfigTemplate(
   }
   if (options.debug) {
     sharedLines.push(`  debug: true,`);
-  }
-  if (options.validate === false) {
-    sharedLines.push(`  validate: false,`);
   }
   if (realtimeLine) {
     sharedLines.push(`  ${realtimeLine}`);

@@ -347,9 +347,6 @@ const db = new Xansql({
       PostgresDialect(process.env.REPLICA_2_URL!),
     ],
     strategy: "round-robin",
-    fallbackToPrimary: true,
-    sync: true,
-    syncRetries: 2,
   },
   hooks: {
     onReplicaSyncError: async ({ error, replicaIndex }) => {

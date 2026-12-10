@@ -304,7 +304,6 @@ export function validateWriteFieldValue(
   field: XQLField<any>,
   rawValue: unknown,
 ): void {
-  const shouldValidate = db.config.validate !== false;
   const modelContext = {
     model: model.constructor.name,
     table: model.table,
@@ -317,16 +316,12 @@ export function validateWriteFieldValue(
       typeof File !== "undefined" &&
       rawValue instanceof File
     ) {
-      if (shouldValidate) {
-        field.validate(rawValue as any, column);
-      }
+      field.validate(rawValue as any, column);
       return;
     }
 
     if (field.meta.kind === "file" && typeof rawValue === "string") {
-      if (shouldValidate) {
-        validateFileRefString(field, rawValue, column);
-      }
+      validateFileRefString(field, rawValue, column);
       return;
     }
 
@@ -353,9 +348,7 @@ export function validateWriteFieldValue(
       return;
     }
 
-    if (shouldValidate) {
-      field.validate(rawValue as any, column);
-    }
+    field.validate(rawValue as any, column);
     normalizeSqlParamValue(field, rawValue, db.config.dialect.engine, column);
   } catch (err) {
     throw enrichXansqlError(err, modelContext);
@@ -556,7 +549,6 @@ export async function uploadBridgeFiles(
   }
 
   const out: Record<string, unknown> = {};
-  const shouldValidate = db.config.validate !== false;
 
   for (const [col, val] of Object.entries(input)) {
     const field = model.schema[col];
@@ -595,9 +587,7 @@ export async function uploadBridgeFiles(
       typeof File !== "undefined" &&
       val instanceof File
     ) {
-      if (shouldValidate) {
-        field.validate(val as any, col);
-      }
+      field.validate(val as any, col);
       const ref = await db.uploadFile(val);
       uploadedRefs.push(ref);
       out[col] = ref;

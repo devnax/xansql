@@ -55,7 +55,6 @@ const postgres = PostgresDialect({
 | `bridge` | `{ basepath, engine?, authorized? }` | `undefined` | Encrypted browser RPC bridge ([bridge-and-files.md](./bridge-and-files.md)) |
 | `hooks` | `XansqlHooks` | `undefined` | Global SQL & model lifecycle hooks ([hooks.md](./hooks.md)) |
 | `tablePrefix` | `string` | `undefined` | Prefix prepended to all registered model table names |
-| `validate` | `boolean` | `true` | Enable/disable XQL schema validation on `create` / `update` |
 | `debug` | `boolean \| ((log: XansqlQueryLog) => void)` | `false` | Log executed queries, timings (`durationMs`), engine, and role (`"primary" \| "replica"`) |
 | `migrations` | `{ dir?: string; table?: string }` | `./migrations`, `_xansql_migrations` | CLI migration directory and applied-migrations table |
 
@@ -71,7 +70,6 @@ import RedisCacheAdapter from "xansql/cache/Redis";
 export const db = new Xansql({
   dialect: PostgresDialect({ connectionString: process.env.DATABASE_URL! }),
   tablePrefix: "app_",
-  validate: true,
   idleTimeout: 15 * 60_000,
   cache: {
     ttl: 60_000,

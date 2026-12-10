@@ -28,7 +28,7 @@ In interactive TTY mode, `init` prompts for:
    - **Realtime Updates** (`SSE` or `WebSocket` + optional port)
    - **Auto Idle Close** (`idleTimeout` in ms)
    - **Dynamic Sharding** (shard keys + `exact` or `hash` strategy)
-   - **Read Replicas** (replica count + `round-robin` / `random` + `sync`)
+   - **Read Replicas** (replica count + `round-robin` / `random`)
    - **Lifecycle Hooks** (`beforeQuery`, `afterQuery`, `beforeFind`, `afterFind`, `onError`)
    - **Debug Query Logging** (`debug: true`)
 4. Optional starter schema model

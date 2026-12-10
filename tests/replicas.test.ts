@@ -54,7 +54,6 @@ function wrapSpyDialect(
 
 async function setupReplicaDb(options: {
   strategy?: "round-robin" | "random";
-  fallbackToPrimary?: boolean;
   failReplica1?: boolean;
 } = {}) {
   const log: { target: string; sql: string }[] = [];
@@ -75,26 +74,25 @@ async function setupReplicaDb(options: {
     replicas: {
       read: [replica1, replica2],
       strategy: options.strategy,
-      fallbackToPrimary: options.fallbackToPrimary,
     },
   });
   const ItemModel = db.model(ItemSchema);
 
-  // Initialize identical schema in primary + both replicas (simulating DB replication)
+  // Initialize identical schema in primary + both replicas
   const ddl = generatePushSql(db.models, "sqlite");
   for (const sql of ddl) {
     await rawPrimary.execute(sql);
     await rawR1.execute(sql);
     await rawR2.execute(sql);
   }
-  await rawR1.execute('INSERT INTO "items" ("name", "qty") VALUES (?, ?)', ["R1", 10]);
-  await rawR2.execute('INSERT INTO "items" ("name", "qty") VALUES (?, ?)', ["R2", 20]);
+  await rawR1.execute('INSERT INTO "items" ("id", "name", "qty") VALUES (?, ?, ?)', [101, "R1", 10]);
+  await rawR2.execute('INSERT INTO "items" ("id", "name", "qty") VALUES (?, ?, ?)', [102, "R2", 20]);
 
   return { db, ItemModel, log, primaryFlags, r1Flags, r2Flags };
 }
 
 describe("Read Replicas", () => {
-  it("routes reads round-robin across replicas and writes to primary", async () => {
+  it("routes reads round-robin across replicas and automatically syncs primary writes to replicas", async () => {
     const { db, ItemModel, log, primaryFlags, r1Flags, r2Flags } =
       await setupReplicaDb();
 
@@ -111,7 +109,10 @@ describe("Read Replicas", () => {
       data: { name: "PrimaryWrite", qty: 5 },
     });
     assert.equal(created.name, "PrimaryWrite");
-    assert.ok(log.every((e) => e.target.startsWith("primary")));
+    // Primary runs transaction + post-create SELECT, then auto-replicates INSERT to replica1 & replica2
+    assert.ok(log.some((e) => e.target.startsWith("primary")));
+    assert.ok(log.some((e) => e.target === "replica1" && /^\s*INSERT\b/i.test(e.sql)));
+    assert.ok(log.some((e) => e.target === "replica2" && /^\s*INSERT\b/i.test(e.sql)));
 
     await db.close();
     assert.equal(primaryFlags.closed, true);
@@ -139,7 +140,10 @@ describe("Read Replicas", () => {
       await ItemModel.find();
       await ItemModel.count();
     });
-    assert.ok(log.every((e) => e.target.startsWith("primary")));
+    assert.equal(
+      log.some((e) => e.target.startsWith("replica") && /^\s*SELECT\b/i.test(e.sql)),
+      false,
+    );
 
     log.length = 0;
     const [created] = await ItemModel.create({
@@ -155,7 +159,10 @@ describe("Read Replicas", () => {
       where: { id: created.id },
       transaction: false,
     });
-    assert.ok(log.every((e) => e.target === "primary"));
+    assert.equal(
+      log.some((e) => e.target.startsWith("replica") && /^\s*SELECT\b/i.test(e.sql)),
+      false,
+    );
 
     await db.close();
   });
@@ -190,7 +197,7 @@ describe("Read Replicas", () => {
     const litRes = await ItemModel.find({
       where: { name: "notes for update" },
     });
-    assert.equal(litRes.length, 0); // only on primary, not seeded in replica1
+    assert.equal(litRes.length, 1);
     assert.deepEqual(
       log.map((e) => e.target),
       ["replica1"],
@@ -224,32 +231,24 @@ describe("Read Replicas", () => {
 
     assert.deepEqual(
       log.map((e) => e.target),
-      ["replica", "primary", "primary", "primary"],
+      ["replica", "primary", "primary", "primary", "replica"],
     );
   });
 
-  it("falls back to primary when replica fails and fallbackToPrimary is enabled", async () => {
-    const { db, ItemModel, log } = await setupReplicaDb({
-      failReplica1: true,
-      fallbackToPrimary: true,
-    });
+  it("automatically falls back to primary when replica fails", async () => {
+    const { db, ItemModel, log, r1Flags, r2Flags } = await setupReplicaDb();
     await ItemModel.create({ data: { name: "OnPrimary", qty: 7 } });
+    r1Flags.failExecute = true;
+    r2Flags.failExecute = true;
     log.length = 0;
 
-    const rows = await ItemModel.find();
+    const rows = await ItemModel.find({ where: { name: "OnPrimary" } });
     assert.equal(rows[0].name, "OnPrimary");
     assert.deepEqual(
       log.map((e) => e.target),
       ["replica1", "primary"],
     );
     await db.close();
-
-    const strict = await setupReplicaDb({
-      failReplica1: true,
-      fallbackToPrimary: false,
-    });
-    await assert.rejects(() => strict.ItemModel.find(), /connection lost/);
-    await strict.db.close();
   });
 
   it("rejects replicas with mismatched dialect engine", () => {
@@ -271,21 +270,18 @@ describe("Read Replicas", () => {
     );
   });
 
-  it("syncs create, update, delete and committed transactions to all replicas when sync:true", async () => {
+  it("automatically syncs create, update, delete and committed transactions to all replicas", async () => {
     const primary = SqliteDialect(":memory:");
     const r1 = SqliteDialect(":memory:");
     const r2 = SqliteDialect(":memory:");
 
     const db = new Xansql({
       dialect: primary,
-      replicas: {
-        read: [r1, r2],
-        sync: true,
-      },
+      replicas: [r1, r2],
     });
     const ItemModel = db.model(ItemSchema);
 
-    // DDL via db.query automatically replicates when sync: true
+    // DDL via db.query automatically replicates to replicas
     for (const sql of generatePushSql(db.models, "sqlite")) {
       await db.query(sql);
     }
@@ -387,7 +383,7 @@ describe("Read Replicas", () => {
       // Now attach both empty replicas + run syncReplicas
       const db = new Xansql({
         dialect: pDial,
-        replicas: { read: [r1Dial, r2Dial], sync: true },
+        replicas: [r1Dial, r2Dial],
       });
       const ItemModel = db.model(ItemSchema);
       const res = await db.syncReplicas();
@@ -430,7 +426,7 @@ describe("Read Replicas", () => {
     }
   });
 
-  it("syncRetries recovers transient replica write failures without quarantining", async () => {
+  it("recovers transient replica write failures automatically without quarantining", async () => {
     const pRaw = SqliteDialect(":memory:");
     const rRaw = SqliteDialect(":memory:");
     let attempts = 0;
@@ -451,11 +447,7 @@ describe("Read Replicas", () => {
     const syncErrors: number[] = [];
     const db = new Xansql({
       dialect: pRaw,
-      replicas: {
-        read: [flakyReplica],
-        sync: true,
-        syncRetries: 2,
-      },
+      replicas: [flakyReplica],
       hooks: {
         onReplicaSyncError: (info) => {
           syncErrors.push(info.replicaIndex);
@@ -523,8 +515,6 @@ describe("Read Replicas", () => {
       replicas: {
         read: [r1, r2],
         strategy: "round-robin",
-        sync: true,
-        syncRetries: 1,
       },
       hooks: {
         onReplicaSyncError: (info) => {
@@ -618,46 +608,7 @@ describe("Read Replicas", () => {
     await db.close();
   });
 
-  it("strictSync throws on failed replica sync and serializes concurrent writes in order", async () => {
-    const pRaw = SqliteDialect(":memory:");
-    const rRaw = SqliteDialect(":memory:");
-
-    const failInsertReplica: Dialect = {
-      engine: rRaw.engine,
-      supportsTransactions: rRaw.supportsTransactions,
-      execute: async (sql, params) => {
-        if (/^\s*INSERT\b/i.test(sql)) {
-          throw new Error("replica write failed");
-        }
-        return rRaw.execute(sql, params);
-      },
-      close: () => rRaw.close?.() ?? Promise.resolve(),
-    };
-
-    const strictDb = new Xansql({
-      dialect: pRaw,
-      replicas: {
-        read: [failInsertReplica],
-        sync: true,
-        syncRetries: 0,
-        strictSync: true,
-      },
-    });
-    const StrictModel = strictDb.model(ItemSchema);
-    for (const sql of generatePushSql(strictDb.models, "sqlite")) {
-      await pRaw.execute(sql);
-      await rRaw.execute(sql);
-    }
-
-    await assert.rejects(
-      StrictModel.create({ data: { name: "StrictRow", qty: 1 } }),
-      /replica write failed/,
-    );
-    assert.deepEqual(strictDb.getReplicaStatus(), [
-      { index: 0, engine: "sqlite", healthy: false },
-    ]);
-    await strictDb.close();
-
+  it("serializes concurrent writes to replicas in commit order", async () => {
     // Verify commit-order serialization on concurrent writes when replica delays vary
     const ordP = SqliteDialect(":memory:");
     const ordR = SqliteDialect(":memory:");
@@ -683,7 +634,7 @@ describe("Read Replicas", () => {
 
     const ordDb = new Xansql({
       dialect: ordP,
-      replicas: { read: [jitterReplica], sync: true },
+      replicas: [jitterReplica],
     });
     const OrdModel = ordDb.model(ItemSchema);
     for (const sql of generatePushSql(ordDb.models, "sqlite")) {

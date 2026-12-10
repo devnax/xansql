@@ -143,10 +143,6 @@ class Xansql {
   #config: XansqlConfig;
   #replicas: Dialect[] = [];
   #replicaStrategy: XansqlReplicaStrategy = "round-robin";
-  #replicaFallback = true;
-  #replicaSync = false;
-  #replicaSyncRetries = 2;
-  #replicaStrictSync = false;
   #replicaCursor = 0;
   #unhealthyReplicas = new Set<number>();
   #syncQueue: Promise<void> = Promise.resolve();
@@ -232,13 +228,6 @@ class Xansql {
 
       this.#replicas = [...normalized.read];
       this.#replicaStrategy = normalized.strategy ?? "round-robin";
-      this.#replicaFallback = normalized.fallbackToPrimary ?? true;
-      this.#replicaSync = Boolean(normalized.sync);
-      this.#replicaSyncRetries = Math.max(
-        0,
-        Math.floor(normalized.syncRetries ?? 2),
-      );
-      this.#replicaStrictSync = Boolean(normalized.strictSync);
     }
 
     this.#shards = new XansqlShards(
@@ -330,7 +319,7 @@ class Xansql {
   }
 
   get hasReplicaSync(): boolean {
-    return this.#replicaSync && this.#replicas.length > 0;
+    return this.#replicas.length > 0;
   }
 
   get replicaCount(): number {
@@ -605,7 +594,8 @@ class Xansql {
     params?: unknown[],
   ): Promise<void> {
     let lastError: unknown;
-    for (let attempt = 0; attempt <= this.#replicaSyncRetries; attempt++) {
+    const maxRetries = 2;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
         await this.#idle.runWithDialect(replica, () =>
           replica.execute(sql, params),
@@ -613,7 +603,7 @@ class Xansql {
         return;
       } catch (err) {
         lastError = err;
-        if (attempt < this.#replicaSyncRetries) {
+        if (attempt < maxRetries) {
           await new Promise((resolve) =>
             setTimeout(resolve, 15 * (attempt + 1)),
           );
@@ -627,9 +617,6 @@ class Xansql {
     if (this.#replicas.length === 0 || writes.length === 0) return;
 
     const run = async (): Promise<void> => {
-      let firstError: unknown;
-      let hasFailure = false;
-
       await Promise.all(
         this.#replicas.map(async (replica, replicaIndex) => {
           if (this.#unhealthyReplicas.has(replicaIndex)) return;
@@ -644,10 +631,6 @@ class Xansql {
               );
             } catch (error) {
               this.#unhealthyReplicas.add(replicaIndex);
-              if (!hasFailure) {
-                hasFailure = true;
-                firstError = error;
-              }
               await this.#config.hooks?.onReplicaSyncError?.({
                 error,
                 sql: write.sql,
@@ -659,10 +642,6 @@ class Xansql {
           }
         }),
       );
-
-      if (hasFailure && this.#replicaStrictSync) {
-        throw firstError;
-      }
     };
 
     const task = this.#syncQueue.then(run, run);
@@ -779,7 +758,7 @@ class Xansql {
         targetDialect.execute(activeSql, params),
       );
     } catch (error) {
-      if (role === "replica" && this.#replicaFallback) {
+      if (role === "replica") {
         try {
           role = "primary";
           targetDialect = baseDialect;

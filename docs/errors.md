@@ -61,7 +61,7 @@ try {
 - `QUERY_ERROR` — SQL execution failure from database driver
 - `BRIDGE_ERROR` — Bridge client/server communication failure
 - `CONFIG_ERROR` — Invalid or missing `XansqlConfig` setting (e.g. realtime or dialect missing)
-- `REPLICA_ERROR` — Read replica sync / strictSync / engine mismatch error
+- `REPLICA_ERROR` — Read replica sync or engine mismatch error
 - `SHARD_ERROR` — Invalid shard operation (such as switching shards inside an active transaction)
 - `SHARD_NOT_FOUND` — Shard key does not match any node or resolver
 - `XANSQL_ERROR` — Fallback internal error code

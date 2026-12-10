@@ -31,7 +31,7 @@ const createdPost = await db.transaction(async () => {
 
 ## Interaction with Replicas, Cache, Shards, Hooks & Realtime
 
-- **Replicas:** Queries inside `db.transaction()` always run against the primary dialect (never read replicas). Any writes queued during the transaction are replayed to replicas via `replicas.sync` **only after `COMMIT`** (discarded on `ROLLBACK`).
+- **Replicas:** Queries inside `db.transaction()` always run against the primary dialect (never read replicas). Any writes queued during the transaction automatically replay to all replicas **only after `COMMIT`** (discarded on `ROLLBACK`).
 - **Cache:** Reads inside a transaction bypass cache (`cache: false` behavior), and table cache invalidations triggered by writes inside the transaction are buffered and applied **only after `COMMIT`**.
 - **Realtime:** Write notifications for realtime query buckets are buffered in the transaction context and emitted **only after `COMMIT`** (discarded on `ROLLBACK`).
 - **Write Hooks:** `Model.create()`, `Model.update()`, and `Model.delete()` execute inside a transaction by default (unless `transaction: false`), so throwing in `afterCreate` / `afterUpdate` / `afterDelete` rolls back the SQL write automatically.

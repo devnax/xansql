@@ -97,7 +97,7 @@ await db.close();
 ## Documentation Map
 
 ### Core
-- **[Configuration & Dialects](./config.md)** — `XansqlConfig`, SQLite / MySQL / PostgreSQL dialects, `idleTimeout`, `tablePrefix`, `debug`, `validate`, `db.close()`.
+- **[Configuration & Dialects](./config.md)** — `XansqlConfig`, SQLite / MySQL / PostgreSQL dialects, `idleTimeout`, `tablePrefix`, `debug`, `db.close()`.
 - **[Models & `XQL` Fields](./models-and-fields.md)** — `Model`, core types, structured JSON types (`object`, `array`, `record`, `tuple`, `union`), modifiers, and presets.
 - **[Relations](./relations.md)** — `XQL.one()`, `XQL.many()`, `onDelete` / `onUpdate` cascades, nested `select`, `where` (`EXISTS`), `order`, `limit`, and nested writes.
 - **[Queries, Mutations & Aggregations](./queries.md)** — `find`, `findOne`, `findById`, `paginate`, `where` operators, `create`, `update`, `delete`, `aggregate`, helpers, and `db.query()`.
@@ -108,7 +108,7 @@ await db.close();
 - **[Transactions](./transactions.md)** — `db.transaction()`, `AsyncLocalStorage` isolation, connection pinning, nested `SAVEPOINT`s.
 - **[Query Caching](./cache.md)** — `config.cache`, per-query `{ cache }`, `MemoryCacheAdapter`, `FileCacheAdapter`, `RedisCacheAdapter`, relation invalidation, `db.purgeCache()`.
 - **[Dynamic Sharding](./sharding.md)** — Map, array (`exact` / `hash`), dynamic `resolve()`, fallback `dialect`, `{ shard }`, and `db.withShard()`.
-- **[Read Replicas](./replicas.md)** — Read routing strategies, `{ primary: true }`, write sync retries, quarantine, and `db.syncReplicas()`.
+- **[Read Replicas](./replicas.md)** — Read routing strategies, `{ primary: true }`, automatic write sync, quarantine, and `db.syncReplicas()`.
 - **[Lifecycle Hooks](./hooks.md)** — Model hooks, global `config.hooks`, SQL hooks, execution order, and hook context.
 
 ### Full-Stack, Realtime & Tooling

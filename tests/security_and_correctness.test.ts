@@ -48,14 +48,13 @@ class PostSchema extends Model {
   };
 }
 
-async function setupSqliteDb(options: { validate?: boolean } = {}): Promise<{
+async function setupSqliteDb(): Promise<{
   db: Xansql;
   UserModel: UserSchema;
   PostModel: PostSchema;
 }> {
   const db = new Xansql({
     dialect: SqliteDialect(":memory:"),
-    validate: options.validate,
   });
   const UserModel = db.model(UserSchema);
   const PostModel = db.model(PostSchema);
@@ -395,7 +394,7 @@ describe("Security & Correctness", () => {
     await db.close();
   });
 
-  it("respects config.validate and validates file string refs", async () => {
+  it("validates XQL fields and file string refs on writes", async () => {
     const strictDb = await setupSqliteDb();
     await assert.rejects(() =>
       strictDb.UserModel.create({
@@ -413,13 +412,6 @@ describe("Security & Correctness", () => {
       }),
     );
     await strictDb.db.close();
-
-    const relaxedDb = await setupSqliteDb({ validate: false });
-    const [row] = await relaxedDb.UserModel.create({
-      data: { name: "Skip", email: "not-an-email", role: "viewer" },
-    });
-    assert.equal(row.email, "not-an-email");
-    await relaxedDb.db.close();
   });
 
   it("returns null for min/max/sum/avg on empty sets while count returns 0", async () => {

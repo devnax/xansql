@@ -90,11 +90,13 @@ schema = {
 };
 ```
 
-- `XQL.object(shape)` — Fixed key/value schema
-- `XQL.record(valueSchema)` or `XQL.record(keySchema, valueSchema)` — Typed key-value map
-- `XQL.array(itemSchema)` — Supports `.min(len)`, `.max(len)`, `.length(exactLen)`
-- `XQL.tuple(items)` — Fixed-length heterogeneous tuple
-- `XQL.union(types)` — Matches the first valid member schema
+| Builder | TS Type | Description / Options |
+|---|---|---|
+| `XQL.object(shape)` | `{ ... }` | Fixed key/value schema with recursive validation & transforms |
+| `XQL.record(key?, value)` | `Record<K, V>` | Typed key-value map (`XQL.record(valueSchema)` defaults key to string) |
+| `XQL.array(item)` | `T[]` | Supports `.min(len)`, `.max(len)`, `.length(exactLen)` |
+| `XQL.tuple(items)` | `[A, B, ...]` | Fixed-length heterogeneous tuple |
+| `XQL.union(types)` | `A \| B \| ...` | Matches the first valid member schema |
 
 ---
 

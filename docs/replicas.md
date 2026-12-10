@@ -18,10 +18,6 @@ const db = new Xansql({
       PostgresDialect(process.env.REPLICA_2_URL!),
     ],
     strategy: "round-robin", // "round-robin" (default) | "random"
-    fallbackToPrimary: true, // fallback to primary if replica query fails (default: true)
-    sync: false,             // replay committed writes to replicas in order (default: false)
-    syncRetries: 2,          // retries per replica write before quarantine (default: 2)
-    strictSync: false,       // throw if a replica fails sync after retries (default: false)
   },
 });
 ```
@@ -46,10 +42,10 @@ Reads inside `db.transaction()` and post-write fetches inside `CreateExecutor` /
 
 ## Write Sync, Quarantine & Resynchronization
 
-When `replicas.sync: true`:
-1. Writes (`create`, `update`, `delete`, and write SQL outside `SELECT`) replay to healthy replicas in serialized order. For transactions, writes buffer and replay only after `COMMIT`.
-2. Transient failures retry up to `syncRetries` times.
-3. If a replica still fails all retries, Xansql quarantines it (marking `healthy: false`), triggers `hooks.onReplicaSyncError`, and routes future reads to remaining healthy replicas or primary so clients do not read stale deleted rows. If `strictSync: true`, the error is also thrown.
+Whenever `replicas` are configured:
+1. Reads route across healthy replicas using `strategy` (`"round-robin"` or `"random"`) and automatically fall back to primary if a replica query fails.
+2. Committed primary writes (`create`, `update`, `delete`, and write SQL) automatically replay to all healthy replicas in commit order.
+3. Transient replica write errors automatically retry before Xansql quarantines the failing replica (`healthy: false`), triggers `hooks.onReplicaSyncError`, and routes future reads away from it so clients never read stale or deleted rows.
 4. Recover quarantined replicas or bootstrap new ones via `db.syncReplicas()` (or CLI `npx xansql replica:sync`):
 
 ```ts
