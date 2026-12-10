@@ -50,9 +50,14 @@ async function getExistingTableColumns(
   return result;
 }
 
+export type RunPushOptions = {
+  shard?: string;
+};
+
 export async function runPush(
   rootDir: string,
   dbArg?: string,
+  options: RunPushOptions = {},
 ): Promise<void> {
   const targets = await resolveDatabases(rootDir, dbArg, {
     actionLabel: "push",
@@ -61,31 +66,34 @@ export async function runPush(
   for (const name of targets) {
     const { db } = await loadDatabase(rootDir, name);
     try {
-      const engine = db.config.dialect.engine;
-      if (db.models.size === 0) {
-        console.log(`${formatDbTag(name)} ${pc.yellow("No models registered on db.")}`);
-        continue;
-      }
+      await db.runWithShard(options.shard, async () => {
+        const engine = db.config.dialect.engine;
+        if (db.models.size === 0) {
+          console.log(`${formatDbTag(name)} ${pc.yellow("No models registered on db.")}`);
+          return;
+        }
 
-      const statements = await withSpinner(
-        `Pushing schema for ${pc.bold(name)}...`,
-        async () => {
-          const existingTables = await getExistingTableColumns(db);
-          const sqls = generatePushSql(
-            db.models,
-            engine,
-            db.config.tablePrefix,
-            existingTables,
-          );
-          for (const sql of sqls) {
-            await db.query(sql);
-          }
-          return sqls;
-        },
-        (sqls) =>
-          `${formatDbTag(name)} ${pc.green(`Pushed ${db.models.size} model(s)`)} ${pc.dim(`(${sqls.length} SQL statement(s))`)}`,
-      );
-      void statements;
+        const shardSuffix = options.shard ? ` (shard=${options.shard})` : "";
+        const statements = await withSpinner(
+          `Pushing schema for ${pc.bold(name)}${shardSuffix}...`,
+          async () => {
+            const existingTables = await getExistingTableColumns(db);
+            const sqls = generatePushSql(
+              db.models,
+              engine,
+              db.config.tablePrefix,
+              existingTables,
+            );
+            for (const sql of sqls) {
+              await db.query(sql);
+            }
+            return sqls;
+          },
+          (sqls) =>
+            `${formatDbTag(name)} ${pc.green(`Pushed ${db.models.size} model(s)`)}${shardSuffix} ${pc.dim(`(${sqls.length} SQL statement(s))`)}`,
+        );
+        void statements;
+      });
     } finally {
       await db.close();
     }

@@ -56,7 +56,7 @@ export function normalizeCacheOption(
   };
 }
 
-function stableSerialize(value: unknown): string {
+export function stableSerialize(value: unknown): string {
   if (value === null) return "null";
   if (value === undefined) return "undefined";
   if (typeof value === "string") return JSON.stringify(value);
@@ -182,18 +182,26 @@ function collectOrderTags(
   }
 }
 
-export function collectModelCacheTags(
+export function collectModelTables(
   model: Model,
-  args: Record<string, unknown> | undefined,
-  extraTags: string[] = [],
-  shardId: string | null = null,
-): string[] {
+  args?: Record<string, unknown>,
+): Set<string> {
   const rawTables = new Set<string>([model.table]);
   if (args) {
     collectWhereTags(model, args.where, rawTables);
     collectSelectTags(model, args.select, rawTables);
     collectOrderTags(model, args.order, rawTables);
   }
+  return rawTables;
+}
+
+export function collectModelCacheTags(
+  model: Model,
+  args: Record<string, unknown> | undefined,
+  extraTags: string[] = [],
+  shardId: string | null = null,
+): string[] {
+  const rawTables = collectModelTables(model, args);
 
   const tags = new Set<string>();
   if (shardId !== null) {

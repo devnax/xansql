@@ -226,6 +226,7 @@ class CreateExecutor {
       }
 
       await db.invalidateCacheTags([this.model.table]);
+      await db.notifyRealtimeWrite(this.model.table, "create");
 
       return insertId;
     } catch (error) {

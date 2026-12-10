@@ -385,6 +385,7 @@ export async function runMigrate(
     force?: boolean;
     rollback?: boolean;
     status?: boolean;
+    shard?: string;
   } = {},
 ): Promise<void> {
   const activeModes = [options.force, options.rollback, options.status].filter(
@@ -407,87 +408,89 @@ export async function runMigrate(
   for (const name of targets) {
     const { dir, db } = await loadDatabase(rootDir, name);
     try {
-      const engine = db.config.dialect.engine;
-      const migrationsDir = getMigrationsDir(dir, db.config.migrations?.dir);
-      const migrationsTable = db.config.migrations?.table ?? "_xansql_migrations";
+      await db.runWithShard(options.shard, async () => {
+        const engine = db.config.dialect.engine;
+        const migrationsDir = getMigrationsDir(dir, db.config.migrations?.dir);
+        const migrationsTable = db.config.migrations?.table ?? "_xansql_migrations";
 
-      if (options.status) {
-        await printMigrationStatus(name, db, migrationsDir, migrationsTable);
-        continue;
-      }
+        if (options.status) {
+          await printMigrationStatus(name, db, migrationsDir, migrationsTable);
+          return;
+        }
 
-      ensureDir(migrationsDir);
+        ensureDir(migrationsDir);
 
-      if (options.rollback) {
-        await rollbackLastMigration(name, db, migrationsDir, migrationsTable);
-        continue;
-      }
+        if (options.rollback) {
+          await rollbackLastMigration(name, db, migrationsDir, migrationsTable);
+          return;
+        }
 
-      if (options.force) {
-        const dropped = await withSpinner(
-          `Dropping tables for ${name} (--force)...`,
-          () => dropAllTablesForForce(db, migrationsDir, migrationsTable),
-          (count) =>
-            `${formatDbTag(name)} ${pc.yellow(`Dropped ${count} table(s)`)} ${pc.dim("(--force)")}`,
+        if (options.force) {
+          const dropped = await withSpinner(
+            `Dropping tables for ${name} (--force)...`,
+            () => dropAllTablesForForce(db, migrationsDir, migrationsTable),
+            (count) =>
+              `${formatDbTag(name)} ${pc.yellow(`Dropped ${count} table(s)`)} ${pc.dim("(--force)")}`,
+          );
+          void dropped;
+        }
+
+        const generated = generateMigrationFromDiff(
+          migrationsDir,
+          db,
+          options.name ?? "migration",
         );
-        void dropped;
-      }
+        if (generated) {
+          console.log(
+            `${formatDbTag(name)} ${pc.cyan("Generated")} ${pc.bold(generated.filename)} ${pc.dim(`(${generated.count} statement(s))`)}`,
+          );
+        }
 
-      const generated = generateMigrationFromDiff(
-        migrationsDir,
-        db,
-        options.name ?? "migration",
-      );
-      if (generated) {
-        console.log(
-          `${formatDbTag(name)} ${pc.cyan("Generated")} ${pc.bold(generated.filename)} ${pc.dim(`(${generated.count} statement(s))`)}`,
-        );
-      }
+        const applied = new Set(await getAppliedMigrations(db, migrationsTable));
+        const files = fs
+          .readdirSync(migrationsDir)
+          .filter((f) => f.endsWith(".sql"))
+          .sort();
+        const pending = files.filter((f) => !applied.has(f));
 
-      const applied = new Set(await getAppliedMigrations(db, migrationsTable));
-      const files = fs
-        .readdirSync(migrationsDir)
-        .filter((f) => f.endsWith(".sql"))
-        .sort();
-      const pending = files.filter((f) => !applied.has(f));
+        if (pending.length === 0) {
+          console.log(
+            `${formatDbTag(name)} ${pc.green("Up to date")} ${pc.dim("(no pending migrations)")}`,
+          );
+          return;
+        }
 
-      if (pending.length === 0) {
-        console.log(
-          `${formatDbTag(name)} ${pc.green("Up to date")} ${pc.dim("(no pending migrations)")}`,
-        );
-        continue;
-      }
+        for (const file of pending) {
+          await withSpinner(
+            `Applying ${file}...`,
+            async () => {
+              const sqlContent = fs.readFileSync(
+                path.join(migrationsDir, file),
+                "utf8",
+              );
+              const { up } = parseMigrationSections(sqlContent);
+              const escapedFile = file.replace(/'/g, "''");
+              await runMigrationStatements(
+                db,
+                engine,
+                splitSqlStatements(up),
+                async () => {
+                  await db.query(
+                    `INSERT INTO ${quoteIdent(migrationsTable, engine)} (${quoteIdent("name", engine)}) VALUES ('${escapedFile}');`,
+                  );
+                },
+              );
+            },
+            `${formatDbTag(name)} ${pc.green("Applied")} ${pc.bold(file)}`,
+          );
+        }
 
-      for (const file of pending) {
-        await withSpinner(
-          `Applying ${file}...`,
-          async () => {
-            const sqlContent = fs.readFileSync(
-              path.join(migrationsDir, file),
-              "utf8",
-            );
-            const { up } = parseMigrationSections(sqlContent);
-            const escapedFile = file.replace(/'/g, "''");
-            await runMigrationStatements(
-              db,
-              engine,
-              splitSqlStatements(up),
-              async () => {
-                await db.query(
-                  `INSERT INTO ${quoteIdent(migrationsTable, engine)} (${quoteIdent("name", engine)}) VALUES ('${escapedFile}');`,
-                );
-              },
-            );
-          },
-          `${formatDbTag(name)} ${pc.green("Applied")} ${pc.bold(file)}`,
-        );
-      }
-
-      const snapshotPath = path.join(migrationsDir, "_snapshot.json");
-      const finalSnapshot =
-        generated?.nextSnapshot ??
-        snapshotFromModels(db.models, db.config.tablePrefix);
-      writeSnapshot(snapshotPath, finalSnapshot);
+        const snapshotPath = path.join(migrationsDir, "_snapshot.json");
+        const finalSnapshot =
+          generated?.nextSnapshot ??
+          snapshotFromModels(db.models, db.config.tablePrefix);
+        writeSnapshot(snapshotPath, finalSnapshot);
+      });
     } finally {
       await db.close();
     }

@@ -133,6 +133,7 @@ const db = new Xansql({
     maxEntries: 500,           // built-in memory LRU capacity (default: 500)
     // adapter: customAdapter, // optional external store (e.g. Redis)
   },
+  realtime: true,              // true = SSE inside db.serve() by default; or { transport: "ws", port } / attachWebSocket()
   shards: {                    // optional dynamic shards (map, array, or resolver)
     nodes: {
       us: SqliteDialect("./us.sqlite"),
@@ -519,19 +520,71 @@ Browser `Model` methods send structured `/rpc` calls (never raw SQL) and automat
 
 ---
 
+## Realtime Updates (SSE & WebSocket)
+
+Enable realtime query buckets by setting `realtime: true` (uses **SSE** inside `db.serve()` by default) or `{ transport: "ws" }` for **WebSockets**:
+
+```ts
+// Server & Client both enable realtime
+const db = new Xansql({
+  dialect: PostgresDialect(process.env.DATABASE_URL!),
+  realtime: true, // default SSE over GET <bridge.basepath>/realtime
+  // Or WebSocket:
+  // realtime: { transport: "ws", port: 4001 }, // or attach to httpServer: await db.attachWebSocket(httpServer)
+  bridge: { basepath: "/xansql" },
+});
+```
+
+### Subscribing via `find()` Buckets
+
+Identical queries automatically share a canonical **query bucket** scoped by shard, model, and query arguments, and refresh only when their table or selected/filtered relations commit a write:
+
+```ts
+const controller = new AbortController();
+
+// Works on find, findOne, findById, and paginate:
+const posts = await PostModel.find({
+  where: { role: "admin" },
+  select: { id: true, title: true, author: { name: true } },
+  realtime: {
+    bucket: "admin-posts", // optional custom bucket tag
+    signal: controller.signal,
+    onUpdate: (nextPosts, event) => {
+      setPosts(nextPosts);
+    },
+  },
+});
+
+// Cleanup on unmount
+controller.abort();
+
+// Manual trigger or cleanup:
+await db.emitRealtime("admin-posts");
+db.unsubscribeRealtime("admin-posts");
+```
+
+- **Transaction-safe:** Realtime updates inside `db.transaction()` buffer until `COMMIT` and are discarded on `ROLLBACK`.
+- **Auth & Transforms:** Subscriptions go through `bridge.authorized(ctx, { model, action: "subscribe", args })`, and pushed rows run `.transform()` and `afterFind` hooks.
+- **Multi-server scaling:** Pass `realtime: { adapter }` (`{ publish, subscribe }`) to broadcast changes across server instances (e.g., via Redis Pub/Sub).
+
+---
+
 ## CLI
 
 ```bash
-npx xansql init [db] [--dialect sqlite|mysql|postgres] [-y|--yes]
+npx xansql init [db] [--dialect sqlite|mysql|postgres] [--cache <adapter>] [--realtime <sse|ws>] [--idle-timeout <ms>] [--shards <keys>] [--replicas <count>] [--hooks] [--bridge [basepath]] [--prefix <prefix>] [--model <name>] [-y|--yes]
 npx xansql list
-npx xansql status [db]
+npx xansql status [db] [--shard <key>]
 npx xansql make:model <Name> [db]
-npx xansql push [db]
-npx xansql migrate [db] [-n <name>] [-s|--status] [-r|--rollback] [-f|--force]
-npx xansql seed [db]
-npx xansql query "<sql>" [db]
+npx xansql push [db] [--shard <key>]
+npx xansql migrate [db] [-n <name>] [-s|--status] [-r|--rollback] [-f|--force] [--shard <key>]
+npx xansql seed [db] [--shard <key>]
+npx xansql query "<sql>" [db] [--shard <key>]
 npx xansql replica:sync [db] [-f|--force] [-r|--replica <index>]
+npx xansql cache:purge [db] [-a|--all] [-k|--key <key>] [--tag <tag>] [-t|--table <table>] [--shard <key>] [-e|--expired-only]
 ```
+
+Interactive `xansql init` also prompts via a feature multiselect menu for Browser Bridge & File Uploads, Query Caching (`built-in`, `MemoryCacheAdapter`, `FileCacheAdapter`, `RedisCacheAdapter`), Realtime Updates (`SSE` or `WebSocket`), `idleTimeout`, Dynamic Sharding, Read Replicas, Lifecycle Hooks, and Debug logging.
 
 Global options: `--db <name>` and `--dir <path>` (default `./xansql`).
 

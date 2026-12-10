@@ -2,6 +2,11 @@ import type { AsyncLocalStorage } from "node:async_hooks";
 import { XansqlBridge } from "./bridge.js";
 import { XansqlCache } from "./cache/index.js";
 import { XansqlError } from "./XansqlError.js";
+import {
+  XansqlRealtime,
+  type RealtimeReadAction,
+  type RealtimeWriteAction,
+} from "./realtime/index.js";
 import { XansqlShards } from "./shard/index.js";
 import {
   createTableStatements,
@@ -24,6 +29,7 @@ import type {
   XansqlConfig,
   XansqlQueryLog,
   XansqlQueryOptions,
+  XansqlRealtimeQueryOption,
   XansqlReplicaStrategy,
   XansqlReplicaSyncOptions,
   XansqlShardKey,
@@ -49,6 +55,11 @@ export type {
   XansqlModelHookContext,
   XansqlQueryLog,
   XansqlQueryOptions,
+  XansqlRealtimeAdapter,
+  XansqlRealtimeConfig,
+  XansqlRealtimeEvent,
+  XansqlRealtimeQueryOption,
+  XansqlRealtimeTransport,
   XansqlReplicaConfig,
   XansqlReplicaStrategy,
   XansqlReplicaSyncOptions,
@@ -65,12 +76,18 @@ type PendingReplicaWrite = {
   params?: unknown[];
 };
 
+type PendingRealtimeWrite = {
+  table: string;
+  action: RealtimeWriteAction;
+};
+
 type TxContext = {
   dialect: Dialect;
   shardId: string | null;
   depth: number;
   writes: PendingReplicaWrite[];
   cacheInvalidations: Set<string>;
+  realtimeWrites: PendingRealtimeWrite[];
 };
 
 const REPLICABLE_ACTIONS = new Set([
@@ -139,10 +156,12 @@ class Xansql {
   #fallbackTxShardId: string | null = null;
   #fallbackTxWrites: PendingReplicaWrite[] = [];
   #fallbackCacheInvalidations = new Set<string>();
+  #fallbackRealtimeWrites: PendingRealtimeWrite[] = [];
   #cache: XansqlCache;
   #shards: XansqlShards;
   #bridge: XansqlBridge;
   #idle: XansqlIdleManager;
+  #realtime: XansqlRealtime;
 
   constructor(config: XansqlConfig) {
     const isServer = typeof window === "undefined";
@@ -230,15 +249,64 @@ class Xansql {
 
     this.#cache = new XansqlCache(config.cache, this.#models, isClientBridge);
 
+    this.#realtime = new XansqlRealtime(
+      config.realtime,
+      this.#models,
+      isClientBridge,
+      (shard, fn) => this.runWithShard(shard, fn),
+      () => Boolean(this.#config.bridge?.authorized),
+      () => this.#config.bridge?.basepath,
+    );
+
     this.#bridge = new XansqlBridge(
       () => this.#config,
       this.#models,
       isClientBridge,
+      {
+        getRealtime: () => this.#realtime,
+        onSubscribe: async (modelName, args) => {
+          const queryArgs = (args?.queryArgs ?? {}) as Record<string, unknown>;
+          const shardArg = queryArgs.shard as XansqlShardKey | undefined;
+          let shardId: string | null = null;
+          if (shardArg !== undefined || this.#shards.hasShards) {
+            const resolved = await this.#shards.resolve(shardArg);
+            shardId = resolved.shardId;
+          }
+          return this.#realtime.registerRemoteSubscription({
+            clientId: String(args?.clientId ?? ""),
+            subscriptionId:
+              typeof args?.subscriptionId === "string"
+                ? args.subscriptionId
+                : undefined,
+            modelName,
+            action: (args?.queryAction ?? "find") as RealtimeReadAction,
+            queryArgs,
+            id: args?.id as number | string | undefined,
+            shardId,
+            bucket: typeof args?.bucket === "string" ? args.bucket : undefined,
+            transport:
+              args?.transport === "ws" || args?.transport === "sse"
+                ? args.transport
+                : undefined,
+          });
+        },
+        onUnsubscribe: (args) =>
+          this.#realtime.unsubscribeById(String(args?.subscriptionId ?? "")),
+      },
     );
 
     this.#idle = new XansqlIdleManager(
       isClientBridge ? undefined : config.idleTimeout,
     );
+
+    if (
+      !isClientBridge &&
+      this.#realtime.enabled &&
+      this.#realtime.transport === "ws" &&
+      this.#realtime.config.port !== undefined
+    ) {
+      void this.#realtime.ensureAutoWsServer();
+    }
   }
 
   get isBridgeClient(): boolean {
@@ -247,6 +315,14 @@ class Xansql {
 
   get hasFileStorage(): boolean {
     return this.#bridge.hasFileStorage;
+  }
+
+  get hasRealtime(): boolean {
+    return this.#realtime.enabled;
+  }
+
+  assertRealtimeEnabled(): void {
+    this.#realtime.assertEnabled();
   }
 
   get inTransaction(): boolean {
@@ -293,6 +369,93 @@ class Xansql {
 
   async deleteFile(id: string): Promise<void> {
     return this.#bridge.deleteFile(id);
+  }
+
+  async attachWebSocket(
+    target: any,
+    options?: { path?: string },
+  ) {
+    return this.#realtime.attachWebSocket(target, options);
+  }
+
+  async emitRealtime(
+    bucketOrTable: string,
+    shard?: XansqlShardKey,
+  ): Promise<void> {
+    let shardId = this.#shards.getActiveShardId();
+    if (shard !== undefined) {
+      const resolved = await this.#shards.resolve(shard);
+      shardId = resolved.shardId;
+    }
+    await this.#realtime.emit(bucketOrTable, shardId);
+  }
+
+  unsubscribeRealtime(bucketOrAll?: string): number {
+    return this.#realtime.unsubscribe(bucketOrAll);
+  }
+
+  subscribeRealtimeLocal(
+    model: Model,
+    action: RealtimeReadAction,
+    queryArgs: Record<string, unknown>,
+    id: number | string | undefined,
+    shard: XansqlShardKey | undefined,
+    option: XansqlRealtimeQueryOption<any>,
+  ): () => void {
+    const activeShardId =
+      shard !== undefined
+        ? this.#shards.getActiveShardId() ?? String(shard)
+        : this.#shards.getActiveShardId();
+    return this.#realtime.subscribeLocal({
+      model,
+      action,
+      queryArgs,
+      id,
+      shardId: activeShardId,
+      option,
+    });
+  }
+
+  async subscribeRealtimeClient(
+    modelName: string,
+    queryAction: RealtimeReadAction,
+    queryArgs: Record<string, unknown>,
+    id: number | string | undefined,
+    option: XansqlRealtimeQueryOption<any>,
+  ): Promise<() => void> {
+    return this.#realtime.subscribeClient(
+      (model, action, args) => this.#bridge.call(model, action, args),
+      {
+        modelName,
+        queryAction,
+        queryArgs,
+        id,
+        option,
+      },
+    );
+  }
+
+  async notifyRealtimeWrite(
+    table: string,
+    action: "create" | "update" | "delete",
+  ): Promise<void> {
+    if (!this.#realtime.enabled) return;
+
+    const store = this.#txStorage?.getStore();
+    if (store) {
+      store.realtimeWrites.push({ table, action });
+      return;
+    }
+
+    if (this.#fallbackTxDepth > 0) {
+      this.#fallbackRealtimeWrites.push({ table, action });
+      return;
+    }
+
+    await this.#realtime.onTablesChanged(
+      [{ table, action }],
+      this.#shards.getActiveShardId(),
+    );
   }
 
   async serve(request: Request) {
@@ -698,6 +861,7 @@ class Xansql {
         depth: nextDepth,
         writes: [],
         cacheInvalidations: new Set(),
+        realtimeWrites: [],
       };
       await this.query(`SAVEPOINT ${savepoint}`);
       try {
@@ -707,6 +871,7 @@ class Xansql {
         for (const tag of childCtx.cacheInvalidations) {
           existing.cacheInvalidations.add(tag);
         }
+        existing.realtimeWrites.push(...childCtx.realtimeWrites);
         return result;
       } catch (error) {
         try {
@@ -732,6 +897,7 @@ class Xansql {
             this.#fallbackTxShardId = resolved.shardId;
             this.#fallbackTxWrites = [];
             this.#fallbackCacheInvalidations.clear();
+            this.#fallbackRealtimeWrites = [];
             await this.query("BEGIN");
           }
           try {
@@ -740,9 +906,11 @@ class Xansql {
               await this.query("COMMIT");
               const writes = this.#fallbackTxWrites;
               const invalidations = [...this.#fallbackCacheInvalidations];
+              const rtWrites = this.#fallbackRealtimeWrites;
               const txShardId = this.#fallbackTxShardId;
               this.#fallbackTxWrites = [];
               this.#fallbackCacheInvalidations.clear();
+              this.#fallbackRealtimeWrites = [];
               this.#fallbackTxShardId = null;
               if (txShardId === null) {
                 await this.#replayWritesToReplicas(writes);
@@ -750,12 +918,16 @@ class Xansql {
               if (invalidations.length > 0) {
                 await this.#cache.invalidateTableTags(invalidations, txShardId);
               }
+              if (rtWrites.length > 0) {
+                await this.#realtime.onTablesChanged(rtWrites, txShardId);
+              }
             }
             return result;
           } catch (error) {
             if (isOuter) {
               this.#fallbackTxWrites = [];
               this.#fallbackCacheInvalidations.clear();
+              this.#fallbackRealtimeWrites = [];
               this.#fallbackTxShardId = null;
               try {
                 await this.query("ROLLBACK");
@@ -777,6 +949,7 @@ class Xansql {
           depth: 1,
           writes: [],
           cacheInvalidations: new Set(),
+          realtimeWrites: [],
         };
         const result = await als.run(outerCtx, async () => {
           await this.query("BEGIN");
@@ -787,6 +960,7 @@ class Xansql {
           } catch (error) {
             outerCtx.writes = [];
             outerCtx.cacheInvalidations.clear();
+            outerCtx.realtimeWrites = [];
             try {
               await this.query("ROLLBACK");
             } catch {
@@ -802,6 +976,12 @@ class Xansql {
         if (outerCtx.cacheInvalidations.size > 0) {
           await this.#cache.invalidateTableTags(
             [...outerCtx.cacheInvalidations],
+            outerCtx.shardId,
+          );
+        }
+        if (outerCtx.realtimeWrites.length > 0) {
+          await this.#realtime.onTablesChanged(
+            outerCtx.realtimeWrites,
             outerCtx.shardId,
           );
         }
@@ -998,6 +1178,7 @@ class Xansql {
   }
 
   async close(): Promise<void> {
+    await this.#realtime.close();
     const dialects = new Set<Dialect>();
     if (this.#config.dialect) dialects.add(this.#config.dialect);
     for (const replica of this.#replicas) dialects.add(replica);

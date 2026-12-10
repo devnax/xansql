@@ -238,6 +238,7 @@ class UpdateExecutor {
     }
 
     await db.invalidateCacheTags([this.model.table]);
+    await db.notifyRealtimeWrite(this.model.table, "update");
 
     if (this.isSubquery) {
       return [];

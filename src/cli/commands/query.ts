@@ -2,10 +2,15 @@ import { resolveDatabases } from "../discovery.js";
 import { loadDatabase } from "../loader.js";
 import { formatDbTag, pc, withSpinner } from "../utils/ui.js";
 
+export type RunQueryOptions = {
+  shard?: string;
+};
+
 export async function runQuery(
   rootDir: string,
   sql: string,
   dbArg?: string,
+  options: RunQueryOptions = {},
 ): Promise<void> {
   if (!sql) {
     throw new Error(
@@ -19,7 +24,10 @@ export async function runQuery(
   const { db } = await loadDatabase(rootDir, name);
   try {
     const result = await withSpinner(`Executing query on ${name}...`, () =>
-      db.query(sql),
+      db.query(
+        sql,
+        options.shard !== undefined ? { shard: options.shard } : undefined,
+      ),
     );
 
     if (result.results.length > 0) {

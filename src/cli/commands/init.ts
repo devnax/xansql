@@ -11,6 +11,7 @@ import {
 import {
   promptConfirm,
   promptIntro,
+  promptMultiselect,
   promptPassword,
   promptSelect,
   promptText,
@@ -20,6 +21,7 @@ import {
   buildIndexTemplate,
   buildModelTemplate,
   buildSeedTemplate,
+  type InitCacheAdapter,
   type InitTemplateOptions,
 } from "../utils/templates.js";
 import { pc, withSpinner } from "../utils/ui.js";
@@ -30,6 +32,16 @@ export type RunInitOptions = InitTemplateOptions & {
   yes?: boolean;
   overwrite?: boolean;
 };
+
+type FeatureChoice =
+  | "bridge"
+  | "cache"
+  | "realtime"
+  | "idleTimeout"
+  | "shards"
+  | "replicas"
+  | "hooks"
+  | "debug";
 
 function validateDbName(value: string): string | undefined {
   const trimmed = value.trim();
@@ -45,6 +57,14 @@ function validateModelName(value: string): string | undefined {
   if (!trimmed) return "Model name is required.";
   if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(trimmed)) {
     return "Model name must start with a letter and use only alphanumeric/underscore characters.";
+  }
+  return undefined;
+}
+
+function validatePositiveInt(value: string, label: string): string | undefined {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0) {
+    return `${label} must be a positive integer.`;
   }
   return undefined;
 }
@@ -78,6 +98,14 @@ export async function runInit(
     tablePrefix: opts.tablePrefix,
     bridgeBasepath: opts.bridgeBasepath,
     fileDir: opts.fileDir,
+    cache: opts.cache,
+    realtime: opts.realtime,
+    idleTimeout: opts.idleTimeout,
+    shards: opts.shards,
+    replicas: opts.replicas,
+    hooks: opts.hooks,
+    debug: opts.debug,
+    validate: opts.validate,
   };
   let starterModel = opts.starterModel;
   let overwrite = Boolean(opts.overwrite);
@@ -183,25 +211,254 @@ export async function runInit(
       }
     }
 
+    // Collect unconfigured optional features via a single multiselect prompt
+    const availableFeatures: {
+      label: string;
+      value: FeatureChoice;
+      hint?: string;
+    }[] = [];
     if (templateOpts.bridgeBasepath === undefined) {
-      const useBridge = await promptConfirm(
-        "Enable httpseal browser bridge & file uploads?",
-        false,
+      availableFeatures.push({
+        label: "Browser Bridge & File Uploads",
+        value: "bridge",
+        hint: "Encrypted httpseal RPC + uploads",
+      });
+    }
+    if (templateOpts.cache === undefined) {
+      availableFeatures.push({
+        label: "Query Caching",
+        value: "cache",
+        hint: "LRU memory, file, or Redis adapter",
+      });
+    }
+    if (templateOpts.realtime === undefined) {
+      availableFeatures.push({
+        label: "Realtime Updates",
+        value: "realtime",
+        hint: "SSE (default) or WebSocket buckets",
+      });
+    }
+    if (templateOpts.idleTimeout === undefined) {
+      availableFeatures.push({
+        label: "Auto Idle Close",
+        value: "idleTimeout",
+        hint: "Close idle pools & reconnect on query",
+      });
+    }
+    if (templateOpts.shards === undefined) {
+      availableFeatures.push({
+        label: "Dynamic Sharding",
+        value: "shards",
+        hint: "Horizontal shard routing + withShard()",
+      });
+    }
+    if (templateOpts.replicas === undefined) {
+      availableFeatures.push({
+        label: "Read Replicas",
+        value: "replicas",
+        hint: "Read scaling + primary write sync",
+      });
+    }
+    if (templateOpts.hooks === undefined) {
+      availableFeatures.push({
+        label: "Lifecycle Hooks",
+        value: "hooks",
+        hint: "beforeQuery, beforeFind, afterFind, onError",
+      });
+    }
+    if (templateOpts.debug === undefined) {
+      availableFeatures.push({
+        label: "Debug Query Logging",
+        value: "debug",
+        hint: "Log SQL statements & timings",
+      });
+    }
+
+    const picked = availableFeatures.length
+      ? await promptMultiselect<FeatureChoice>(
+          "Select optional Xansql features to configure",
+          availableFeatures,
+        )
+      : [];
+    const selected = new Set<FeatureChoice>(picked);
+
+    if (selected.has("bridge")) {
+      templateOpts.bridgeBasepath = (
+        await promptText("Bridge basepath", {
+          defaultValue: "/xansql",
+          placeholder: "/xansql",
+        })
+      ).trim();
+      templateOpts.fileDir = (
+        await promptText("Uploads directory", {
+          defaultValue: "./uploads",
+          placeholder: "./uploads",
+        })
+      ).trim();
+    }
+
+    if (selected.has("cache")) {
+      const adapter = await promptSelect<InitCacheAdapter>(
+        "Select cache store",
+        [
+          {
+            label: "Built-in Memory LRU",
+            value: "built-in",
+            hint: "Zero config (default)",
+          },
+          {
+            label: "MemoryCacheAdapter",
+            value: "memory",
+            hint: "xansql/cache/Memory",
+          },
+          {
+            label: "FileCacheAdapter",
+            value: "file",
+            hint: "xansql/cache/File",
+          },
+          {
+            label: "RedisCacheAdapter",
+            value: "redis",
+            hint: "xansql/cache/Redis",
+          },
+        ],
+        "built-in",
       );
-      if (useBridge) {
-        templateOpts.bridgeBasepath = (
-          await promptText("Bridge basepath", {
-            defaultValue: "/xansql",
-            placeholder: "/xansql",
+      const ttlRaw = await promptText("Cache TTL (ms)", {
+        defaultValue: "60000",
+        placeholder: "60000",
+        validate: (v) => validatePositiveInt(v, "Cache TTL"),
+      });
+      const ttl = Number(ttlRaw);
+
+      if (adapter === "file") {
+        const fileDir = (
+          await promptText("Cache directory", {
+            defaultValue: "./.xansql-cache",
+            placeholder: "./.xansql-cache",
           })
         ).trim();
-        templateOpts.fileDir = (
-          await promptText("Uploads directory", {
-            defaultValue: "./uploads",
-            placeholder: "./uploads",
+        templateOpts.cache = { adapter, ttl, fileDir };
+      } else if (adapter === "redis") {
+        const redisUrl = (
+          await promptText("Redis URL", {
+            defaultValue: "redis://127.0.0.1:6379",
+            placeholder: "redis://127.0.0.1:6379",
           })
         ).trim();
+        templateOpts.cache = { adapter, ttl, redisUrl };
+      } else {
+        const maxRaw = await promptText("Max cached entries", {
+          defaultValue: "500",
+          placeholder: "500",
+          validate: (v) => validatePositiveInt(v, "Max entries"),
+        });
+        templateOpts.cache = { adapter, ttl, maxEntries: Number(maxRaw) };
       }
+    }
+
+    if (selected.has("realtime")) {
+      const transport = await promptSelect<"sse" | "ws">(
+        "Select realtime transport",
+        [
+          {
+            label: "SSE (Server-Sent Events)",
+            value: "sse",
+            hint: "Default — works inside db.serve()",
+          },
+          {
+            label: "WebSocket (ws)",
+            value: "ws",
+            hint: "Custom port or attachWebSocket(server)",
+          },
+        ],
+        "sse",
+      );
+      if (transport === "ws") {
+        const portRaw = (
+          await promptText("WebSocket port (leave blank to use attachWebSocket)", {
+            defaultValue: "4001",
+            placeholder: "4001",
+            validate: (v) => {
+              if (!v.trim()) return undefined;
+              const n = Number(v);
+              return Number.isInteger(n) && n > 0 && n <= 65535
+                ? undefined
+                : "Enter a valid TCP port (1-65535).";
+            },
+          })
+        ).trim();
+        templateOpts.realtime = portRaw
+          ? { transport: "ws", port: Number(portRaw) }
+          : { transport: "ws" };
+      } else {
+        templateOpts.realtime = true;
+      }
+    }
+
+    if (selected.has("idleTimeout")) {
+      const idleRaw = await promptText("Idle connection close timeout (ms)", {
+        defaultValue: "900000",
+        placeholder: "900000 (15 min)",
+        validate: (v) => validatePositiveInt(v, "Idle timeout"),
+      });
+      templateOpts.idleTimeout = Number(idleRaw);
+    }
+
+    if (selected.has("shards")) {
+      const keysRaw = await promptText("Shard keys (comma-separated)", {
+        defaultValue: "us, eu",
+        placeholder: "us, eu",
+      });
+      const keys = keysRaw
+        .split(",")
+        .map((k) => k.trim())
+        .filter(Boolean);
+      const strategy = await promptSelect<"exact" | "hash">(
+        "Shard routing strategy",
+        [
+          { label: "exact", value: "exact", hint: "Match key directly" },
+          { label: "hash", value: "hash", hint: "Consistent hash across nodes" },
+        ],
+        "exact",
+      );
+      templateOpts.shards = {
+        keys: keys.length > 0 ? keys : ["us", "eu"],
+        strategy,
+      };
+    }
+
+    if (selected.has("replicas")) {
+      const countRaw = await promptText("Number of read replicas", {
+        defaultValue: "1",
+        placeholder: "1",
+        validate: (v) => validatePositiveInt(v, "Replica count"),
+      });
+      const strategy = await promptSelect<"round-robin" | "random">(
+        "Replica load-balancing strategy",
+        [
+          { label: "round-robin", value: "round-robin" },
+          { label: "random", value: "random" },
+        ],
+        "round-robin",
+      );
+      const sync = await promptConfirm(
+        "Auto-sync writes to replicas on commit (sync: true)?",
+        true,
+      );
+      templateOpts.replicas = {
+        count: Number(countRaw),
+        strategy,
+        sync,
+      };
+    }
+
+    if (selected.has("hooks")) {
+      templateOpts.hooks = true;
+    }
+
+    if (selected.has("debug")) {
+      templateOpts.debug = true;
     }
 
     if (starterModel === undefined) {

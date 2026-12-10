@@ -166,6 +166,7 @@ class DeleteExecutor {
     }
 
     await db.invalidateCacheTags([this.model.table]);
+    await db.notifyRealtimeWrite(this.model.table, "delete");
 
     return results;
   }

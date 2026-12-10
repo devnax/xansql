@@ -266,4 +266,120 @@ export default async function seed(db: Xansql) {
       /letters, numbers/i,
     );
   });
+
+  it("supports init CLI flags for cache, realtime, idleTimeout, shards, replicas, hooks, plus --shard & cache:purge", async () => {
+    const root = makeTempDir("xansql-init-features-");
+    const dbDir = path.join(root, "app");
+
+    runCliCmd([
+      "--dir",
+      root,
+      "init",
+      "app",
+      "--dialect",
+      "sqlite",
+      "--prefix",
+      "app_",
+      "--cache",
+      "file",
+      "--realtime",
+      "ws",
+      "--ws-port",
+      "4011",
+      "--idle-timeout",
+      "600000",
+      "--shards",
+      "us,eu",
+      "--shard-strategy",
+      "hash",
+      "--replicas",
+      "1",
+      "--hooks",
+      "--debug",
+      "--bridge",
+      "/xansql",
+      "--uploads",
+      "./uploads",
+      "--model",
+      "Item",
+      "--yes",
+    ]);
+
+    const appConfig = fs.readFileSync(path.join(dbDir, "config.ts"), "utf8");
+    assert.match(appConfig, /FileCacheAdapter/);
+    assert.match(appConfig, /realtime: \{ transport: "ws", port: 4011 \}/);
+    assert.match(appConfig, /idleTimeout: 600000/);
+    assert.match(appConfig, /shards:/);
+    assert.match(appConfig, /"us":/);
+    assert.match(appConfig, /"eu":/);
+    assert.match(appConfig, /strategy: "hash"/);
+    assert.match(appConfig, /replicas:/);
+    assert.match(appConfig, /hooks:/);
+    assert.match(appConfig, /debug: true/);
+    assert.match(appConfig, /basepath: "\/xansql"/);
+
+    // Replace config.ts with simple file-backed shards + FileCacheAdapter so CLI status/push/query/cache:purge run cleanly in tempDir
+    const shardUsPath = path.join(dbDir, "us.sqlite");
+    const shardEuPath = path.join(dbDir, "eu.sqlite");
+    const mainPath = path.join(dbDir, "main.sqlite");
+    const cacheDir = path.join(dbDir, ".cache");
+
+    fs.writeFileSync(
+      path.join(dbDir, "config.ts"),
+      `import SqliteDialect from "xansql/dialect/Sqlite";
+import FileCacheAdapter from "xansql/cache/File";
+import type { XansqlConfig } from "xansql";
+export default {
+  dialect: SqliteDialect(${JSON.stringify(mainPath)}),
+  shards: {
+    nodes: {
+      us: SqliteDialect(${JSON.stringify(shardUsPath)}),
+      eu: SqliteDialect(${JSON.stringify(shardEuPath)}),
+    },
+  },
+  cache: { ttl: 60000, adapter: FileCacheAdapter({ dir: ${JSON.stringify(cacheDir)} }) },
+  realtime: true,
+  idleTimeout: 900000,
+} satisfies XansqlConfig;
+`,
+      "utf8",
+    );
+
+    const statusMain = runCliCmd(["--dir", root, "status", "app"]);
+    assert.match(statusMain, /\[OK\] app \(sqlite\)/);
+    assert.match(statusMain, /shards/);
+    assert.match(statusMain, /cache/);
+    assert.match(statusMain, /realtime:sse/);
+    assert.match(statusMain, /idleTimeout:900000ms/);
+
+    const statusUs = runCliCmd(["--dir", root, "status", "app", "--shard", "us"]);
+    assert.match(statusUs, /\[OK\] app:us \(sqlite\)/);
+
+    runCliCmd(["--dir", root, "push", "app", "--shard", "eu"]);
+
+    runCliCmd([
+      "--dir",
+      root,
+      "query",
+      "INSERT INTO items DEFAULT VALUES;",
+      "app",
+      "--shard",
+      "eu",
+    ]);
+    const checkEu = SqliteDialect(shardEuPath);
+    const euRows = await checkEu.execute('SELECT count(*) AS cnt FROM "items"');
+    assert.equal(euRows.results[0].cnt, 1);
+    await checkEu.close?.();
+
+    // Seed an entry into FileCacheAdapter directory and verify cache:purge removes it
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(cacheDir, "xan_test_entry.json"),
+      JSON.stringify({ expiresAt: null, payload: [] }),
+      "utf8",
+    );
+    assert.equal(fs.readdirSync(cacheDir).length, 1);
+    runCliCmd(["--dir", root, "cache:purge", "app", "--all"]);
+    assert.equal(fs.readdirSync(cacheDir).length, 0);
+  });
 });

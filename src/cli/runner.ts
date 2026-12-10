@@ -1,6 +1,7 @@
 import { Command, Option } from "commander";
 import type { DialectEngine } from "../dialect/types.js";
 import {
+  runCachePurge,
   runInit,
   runList,
   runMakeModel,
@@ -12,11 +13,31 @@ import {
   runStatus,
 } from "./commands/index.js";
 import { getXansqlRoot } from "./discovery.js";
+import type { InitCacheAdapter } from "./utils/templates.js";
 import { pc } from "./utils/ui.js";
 
 type GlobalOptions = {
   dir?: string;
   db?: string;
+};
+
+type InitCliFlags = {
+  dialect?: DialectEngine;
+  prefix?: string;
+  bridge?: boolean | string;
+  uploads?: string;
+  cache?: boolean | string;
+  realtime?: boolean | string;
+  wsPort?: string;
+  idleTimeout?: string;
+  shards?: boolean | string;
+  shardStrategy?: "exact" | "hash";
+  replicas?: boolean | string;
+  hooks?: boolean;
+  debug?: boolean;
+  model?: string;
+  overwrite?: boolean;
+  yes?: boolean;
 };
 
 export async function runCli(argv: string[]): Promise<void> {
@@ -48,18 +69,141 @@ export async function runCli(argv: string[]): Promise<void> {
         "postgres",
       ]),
     )
+    .option("--prefix <prefix>", "Optional table prefix")
+    .option("--bridge [basepath]", "Enable httpseal bridge (default: /xansql)")
+    .option("--uploads <dir>", "File uploads directory (with --bridge)")
+    .option(
+      "--cache [adapter]",
+      "Enable query caching (built-in | memory | file | redis)",
+    )
+    .option("--realtime [transport]", "Enable realtime updates (sse | ws)")
+    .option("--ws-port <port>", "WebSocket server port when using realtime ws")
+    .option("--idle-timeout <ms>", "Auto-close idle connections after <ms>")
+    .option(
+      "--shards [keys]",
+      "Scaffold shard nodes (comma-separated keys, e.g. us,eu)",
+    )
+    .addOption(
+      new Option("--shard-strategy <strategy>", "Shard strategy").choices([
+        "exact",
+        "hash",
+      ]),
+    )
+    .option("--replicas [count]", "Scaffold read replicas (default count: 1)")
+    .option("--hooks", "Scaffold global lifecycle hooks")
+    .option("--debug", "Enable debug query logging")
+    .option("--model <name>", "Starter schema model name")
+    .option("--overwrite", "Overwrite existing init files")
     .option("-y, --yes", "Skip interactive prompts and use defaults/flags")
-    .action(
-      async (
-        db: string | undefined,
-        options: { dialect?: DialectEngine; yes?: boolean },
-      ) => {
-        await runInit(getRoot(), resolveDbArg(db), {
-          dialect: options.dialect,
-          yes: options.yes,
-        });
-      },
-    );
+    .action(async (db: string | undefined, options: InitCliFlags) => {
+      let cacheOpt:
+        | boolean
+        | { adapter?: InitCacheAdapter }
+        | undefined;
+      if (options.cache === true) {
+        cacheOpt = true;
+      } else if (typeof options.cache === "string") {
+        const val = options.cache.toLowerCase();
+        if (
+          val !== "built-in" &&
+          val !== "memory" &&
+          val !== "file" &&
+          val !== "redis"
+        ) {
+          throw new Error(
+            `Invalid --cache adapter "${options.cache}". Choose built-in, memory, file, or redis.`,
+          );
+        }
+        cacheOpt = { adapter: val };
+      }
+
+      let realtimeOpt:
+        | boolean
+        | { transport?: "sse" | "ws"; port?: number }
+        | undefined;
+      if (options.realtime === true) {
+        realtimeOpt = true;
+      } else if (typeof options.realtime === "string") {
+        const val = options.realtime.toLowerCase();
+        if (val !== "sse" && val !== "ws") {
+          throw new Error(
+            `Invalid --realtime transport "${options.realtime}". Choose sse or ws.`,
+          );
+        }
+        const wsPort =
+          options.wsPort !== undefined ? Number(options.wsPort) : undefined;
+        if (wsPort !== undefined && (!Number.isInteger(wsPort) || wsPort <= 0)) {
+          throw new Error(`Invalid --ws-port "${options.wsPort}".`);
+        }
+        realtimeOpt =
+          val === "ws" ? { transport: "ws", port: wsPort } : { transport: "sse" };
+      }
+
+      const idleTimeout =
+        options.idleTimeout !== undefined
+          ? Number(options.idleTimeout)
+          : undefined;
+      if (
+        idleTimeout !== undefined &&
+        (!Number.isFinite(idleTimeout) || idleTimeout <= 0)
+      ) {
+        throw new Error(`Invalid --idle-timeout "${options.idleTimeout}".`);
+      }
+
+      let shardsOpt:
+        | boolean
+        | { keys?: string[]; strategy?: "exact" | "hash" }
+        | undefined;
+      if (options.shards === true) {
+        shardsOpt = options.shardStrategy
+          ? { strategy: options.shardStrategy }
+          : true;
+      } else if (typeof options.shards === "string") {
+        const keys = options.shards
+          .split(",")
+          .map((k) => k.trim())
+          .filter(Boolean);
+        shardsOpt = {
+          keys: keys.length > 0 ? keys : ["us", "eu"],
+          strategy: options.shardStrategy ?? "exact",
+        };
+      }
+
+      let replicasOpt: boolean | { count?: number } | undefined;
+      if (options.replicas === true) {
+        replicasOpt = true;
+      } else if (typeof options.replicas === "string") {
+        const count = Number(options.replicas);
+        if (!Number.isInteger(count) || count <= 0) {
+          throw new Error(`Invalid --replicas count "${options.replicas}".`);
+        }
+        replicasOpt = { count };
+      }
+
+      const bridgeBasepath =
+        options.bridge === true
+          ? "/xansql"
+          : typeof options.bridge === "string"
+            ? options.bridge
+            : undefined;
+
+      await runInit(getRoot(), resolveDbArg(db), {
+        dialect: options.dialect,
+        tablePrefix: options.prefix,
+        bridgeBasepath,
+        fileDir: options.uploads ?? (bridgeBasepath ? "./uploads" : undefined),
+        cache: cacheOpt,
+        realtime: realtimeOpt,
+        idleTimeout,
+        shards: shardsOpt,
+        replicas: replicasOpt,
+        hooks: options.hooks,
+        debug: options.debug,
+        starterModel: options.model,
+        overwrite: options.overwrite,
+        yes: options.yes,
+      });
+    });
 
   program
     .command("list")
@@ -70,18 +214,20 @@ export async function runCli(argv: string[]): Promise<void> {
 
   program
     .command("status")
-    .description("Check DB connection and registered models")
+    .description("Check DB connection, registered models, and active features")
     .argument("[db]", "Database name")
-    .action(async (db?: string) => {
-      await runStatus(getRoot(), resolveDbArg(db));
+    .option("--shard <key>", "Target a specific shard key")
+    .action(async (db: string | undefined, options: { shard?: string }) => {
+      await runStatus(getRoot(), resolveDbArg(db), options);
     });
 
   program
     .command("push")
     .description("Sync model schemas directly to the database")
     .argument("[db]", "Database name")
-    .action(async (db?: string) => {
-      await runPush(getRoot(), resolveDbArg(db));
+    .option("--shard <key>", "Target a specific shard key")
+    .action(async (db: string | undefined, options: { shard?: string }) => {
+      await runPush(getRoot(), resolveDbArg(db), options);
     });
 
   program
@@ -92,6 +238,7 @@ export async function runCli(argv: string[]): Promise<void> {
     .option("-f, --force", "Drop tables and re-run migrations")
     .option("-r, --rollback", "Rollback the latest applied migration")
     .option("-s, --status", "Show applied and pending migrations")
+    .option("--shard <key>", "Target a specific shard key")
     .action(
       async (
         db: string | undefined,
@@ -100,6 +247,7 @@ export async function runCli(argv: string[]): Promise<void> {
           force?: boolean;
           rollback?: boolean;
           status?: boolean;
+          shard?: string;
         },
       ) => {
         await runMigrate(getRoot(), resolveDbArg(db), options);
@@ -110,8 +258,9 @@ export async function runCli(argv: string[]): Promise<void> {
     .command("seed")
     .description("Run seed scripts in /xansql/<db>/seed")
     .argument("[db]", "Database name")
-    .action(async (db?: string) => {
-      await runSeed(getRoot(), resolveDbArg(db));
+    .option("--shard <key>", "Target a specific shard key")
+    .action(async (db: string | undefined, options: { shard?: string }) => {
+      await runSeed(getRoot(), resolveDbArg(db), options);
     });
 
   program
@@ -128,9 +277,16 @@ export async function runCli(argv: string[]): Promise<void> {
     .description("Execute raw SQL against a database")
     .argument("<sql>", "SQL statement to execute")
     .argument("[db]", "Database name")
-    .action(async (sql: string, db?: string) => {
-      await runQuery(getRoot(), sql, resolveDbArg(db));
-    });
+    .option("--shard <key>", "Target a specific shard key")
+    .action(
+      async (
+        sql: string,
+        db: string | undefined,
+        options: { shard?: string },
+      ) => {
+        await runQuery(getRoot(), sql, resolveDbArg(db), options);
+      },
+    );
 
   program
     .command("replica:sync")
@@ -149,6 +305,32 @@ export async function runCli(argv: string[]): Promise<void> {
           force: options.force,
           replica: replicaIdx,
         });
+      },
+    );
+
+  program
+    .command("cache:purge")
+    .description("Purge query cache entries for a database")
+    .argument("[db]", "Database name")
+    .option("-a, --all", "Purge all cache entries (default if no filter flag is set)")
+    .option("-k, --key <key>", "Purge a specific cache key")
+    .option("--tag <tag>", "Purge entries matching a cache tag")
+    .option("-t, --table <table>", "Purge entries associated with a table")
+    .option("--shard <key>", "Scope purge to a shard key")
+    .option("-e, --expired-only", "Remove only expired entries")
+    .action(
+      async (
+        db: string | undefined,
+        options: {
+          all?: boolean;
+          key?: string;
+          tag?: string;
+          table?: string;
+          shard?: string;
+          expiredOnly?: boolean;
+        },
+      ) => {
+        await runCachePurge(getRoot(), resolveDbArg(db), options);
       },
     );
 

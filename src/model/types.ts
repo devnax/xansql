@@ -1,4 +1,8 @@
-import type { XansqlCacheOption, XansqlShardKey } from "../types.js";
+import type {
+  XansqlCacheOption,
+  XansqlRealtimeQueryOption,
+  XansqlShardKey,
+} from "../types.js";
 import type Model from "./Model.js";
 import type XQLField from "./fields/XQLField.js";
 import type XQLID from "./fields/XQLID.js";
@@ -178,6 +182,7 @@ export type FindArgs<
       cache?: XansqlCacheOption;
       shard?: XansqlShardKey;
       transform?: boolean;
+      realtime?: XansqlRealtimeQueryOption<any>;
     };
 
 export type FindOneArgs<S extends Schema = Schema> = Omit<

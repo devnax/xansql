@@ -1,5 +1,14 @@
 import { enrichXansqlError } from "../XansqlError.js";
-import type { XansqlModelHookContext, XansqlQueryOptions } from "../types.js";
+import {
+  type RealtimeReadAction,
+  stripRealtimeOption,
+} from "../realtime/index.js";
+import type {
+  XansqlModelHookContext,
+  XansqlQueryOptions,
+  XansqlRealtimeQueryOption,
+  XansqlShardKey,
+} from "../types.js";
 import AggregateExecutor from "./build/AggregateExecutor.js";
 import CreateExecutor from "./build/CreateExecutor.js";
 import DeleteExecutor from "./build/DeleteExecutor.js";
@@ -142,27 +151,67 @@ abstract class Model {
     return { ...(options ?? {}), shard: active };
   }
 
+  private async attachRealtime(
+    db: ReturnType<typeof getModelDb>,
+    action: RealtimeReadAction,
+    cleanArgs: Record<string, unknown>,
+    realtimeOpt: XansqlRealtimeQueryOption<any> | undefined,
+    id?: number | string,
+  ): Promise<void> {
+    if (!realtimeOpt) return;
+    if (db.isBridgeClient) {
+      await db.subscribeRealtimeClient(
+        this.table,
+        action,
+        cleanArgs,
+        id,
+        realtimeOpt,
+      );
+      return;
+    }
+    db.subscribeRealtimeLocal(
+      this,
+      action,
+      cleanArgs,
+      id,
+      cleanArgs.shard as XansqlShardKey | undefined,
+      realtimeOpt,
+    );
+  }
+
   async find<const T extends FindArgs<this["schema"]> = {}>(
     args?: T,
   ): Promise<FindResult<this["schema"], T>[]> {
     return this.runWithError("find", async () => {
       const db = getModelDb(this);
+      const realtimeOpt = args?.realtime;
+      if (realtimeOpt) db.assertRealtimeEnabled();
+      const cleanArgs = (stripRealtimeOption(args as Record<string, unknown>) ??
+        {}) as T;
+
       if (db.isBridgeClient) {
-        return db.callBridge<FindResult<this["schema"], T>[]>(
+        const res = await db.callBridge<FindResult<this["schema"], T>[]>(
           this.table,
           "find",
-          this.withBridgeShard(db, args ?? {}),
+          this.withBridgeShard(db, cleanArgs),
         );
+        await this.attachRealtime(
+          db,
+          "find",
+          this.withBridgeShard(db, cleanArgs),
+          realtimeOpt,
+        );
+        return res;
       }
-      return db.runWithShard(args?.shard, async () => {
+      return db.runWithShard(cleanArgs.shard, async () => {
         const activeArgs = await runBeforeModelHook(
           db,
           this,
           "find",
           "beforeFind",
-          { ...(args ?? {}) } as FindArgs<any>,
+          { ...cleanArgs } as FindArgs<any>,
         );
-        return db.runCachedModelRead(
+        const res = await db.runCachedModelRead(
           this,
           "find",
           activeArgs as Record<string, unknown>,
@@ -180,6 +229,13 @@ abstract class Model {
             )) as FindResult<this["schema"], T>[];
           },
         );
+        await this.attachRealtime(
+          db,
+          "find",
+          cleanArgs as Record<string, unknown>,
+          realtimeOpt,
+        );
+        return res;
       });
     });
   }
@@ -189,22 +245,34 @@ abstract class Model {
   ): Promise<FindResult<this["schema"], T> | null> {
     return this.runWithError("findOne", async () => {
       const db = getModelDb(this);
+      const realtimeOpt = args?.realtime;
+      if (realtimeOpt) db.assertRealtimeEnabled();
+      const cleanArgs = (stripRealtimeOption(args as Record<string, unknown>) ??
+        {}) as T;
+
       if (db.isBridgeClient) {
-        return db.callBridge<FindResult<this["schema"], T> | null>(
+        const res = await db.callBridge<FindResult<this["schema"], T> | null>(
           this.table,
           "findOne",
-          this.withBridgeShard(db, args ?? {}),
+          this.withBridgeShard(db, cleanArgs),
         );
+        await this.attachRealtime(
+          db,
+          "findOne",
+          this.withBridgeShard(db, cleanArgs),
+          realtimeOpt,
+        );
+        return res;
       }
-      return db.runWithShard(args?.shard, async () => {
+      return db.runWithShard(cleanArgs.shard, async () => {
         const activeArgs = await runBeforeModelHook(
           db,
           this,
           "findOne",
           "beforeFind",
-          { ...(args ?? {}) } as FindArgs<any>,
+          { ...cleanArgs } as FindArgs<any>,
         );
-        return db.runCachedModelRead(
+        const res = await db.runCachedModelRead(
           this,
           "findOne",
           activeArgs as Record<string, unknown>,
@@ -235,6 +303,13 @@ abstract class Model {
             > | null;
           },
         );
+        await this.attachRealtime(
+          db,
+          "findOne",
+          cleanArgs as Record<string, unknown>,
+          realtimeOpt,
+        );
+        return res;
       });
     });
   }
@@ -245,26 +320,39 @@ abstract class Model {
   ): Promise<FindResult<this["schema"], T> | null> {
     return this.runWithError("findById", async () => {
       const db = getModelDb(this);
+      const realtimeOpt = args?.realtime;
+      if (realtimeOpt) db.assertRealtimeEnabled();
+      const cleanArgs = (stripRealtimeOption(args as Record<string, unknown>) ??
+        {}) as T;
+
       if (db.isBridgeClient) {
-        return db.callBridge<FindResult<this["schema"], T> | null>(
+        const res = await db.callBridge<FindResult<this["schema"], T> | null>(
           this.table,
           "findById",
-          { id, options: this.withBridgeShard(db, args ?? {}) },
+          { id, options: this.withBridgeShard(db, cleanArgs) },
         );
+        await this.attachRealtime(
+          db,
+          "findById",
+          this.withBridgeShard(db, cleanArgs),
+          realtimeOpt,
+          id,
+        );
+        return res;
       }
       const pkCol = findPrimaryKeyColumn(this);
-      return db.runWithShard(args?.shard, async () => {
+      return db.runWithShard(cleanArgs.shard, async () => {
         const activeArgs = await runBeforeModelHook(
           db,
           this,
           "findById",
           "beforeFind",
           {
-            ...(args ?? {}),
+            ...cleanArgs,
             where: { [pkCol]: id },
           } as FindArgs<any>,
         );
-        return db.runCachedModelRead(
+        const res = await db.runCachedModelRead(
           this,
           "findById",
           { __id: id, ...(activeArgs as Record<string, unknown>) },
@@ -292,6 +380,14 @@ abstract class Model {
             > | null;
           },
         );
+        await this.attachRealtime(
+          db,
+          "findById",
+          cleanArgs as Record<string, unknown>,
+          realtimeOpt,
+          id,
+        );
+        return res;
       });
     });
   }
@@ -346,20 +442,31 @@ abstract class Model {
   ): Promise<PaginateResult<this["schema"], T>> {
     return this.runWithError("paginate", async () => {
       const db = getModelDb(this);
+      const realtimeOpt = args.realtime;
+      if (realtimeOpt) db.assertRealtimeEnabled();
+      const cleanArgs = stripRealtimeOption(args as Record<string, unknown>) as T;
+
       if (db.isBridgeClient) {
-        return db.callBridge<PaginateResult<this["schema"], T>>(
+        const res = await db.callBridge<PaginateResult<this["schema"], T>>(
           this.table,
           "paginate",
-          this.withBridgeShard(db, args),
+          this.withBridgeShard(db, cleanArgs),
         );
+        await this.attachRealtime(
+          db,
+          "paginate",
+          this.withBridgeShard(db, cleanArgs),
+          realtimeOpt,
+        );
+        return res;
       }
-      return db.runWithShard(args.shard, async () => {
+      return db.runWithShard(cleanArgs.shard, async () => {
         const activeFindArgs = await runBeforeModelHook(
           db,
           this,
           "paginate",
           "beforeFind",
-          { ...(args as Record<string, unknown>) } as FindArgs<any>,
+          { ...(cleanArgs as Record<string, unknown>) } as FindArgs<any>,
         );
         const pkCol = findPrimaryKeyColumn(this);
         const activeCountArgs = await runBeforeModelHook(
@@ -368,21 +475,21 @@ abstract class Model {
           "paginate",
           "beforeAggregate",
           {
-            where: args.where,
+            where: cleanArgs.where,
             select: { [pkCol]: { count: true } },
-            debug: args.debug,
-            primary: args.primary,
+            debug: cleanArgs.debug,
+            primary: cleanArgs.primary,
           } as AggregateArgs<any>,
         );
-        return db.runCachedModelRead(
+        const res = await db.runCachedModelRead(
           this,
           "paginate",
           activeFindArgs as Record<string, unknown>,
           activeFindArgs.cache,
           Boolean(activeFindArgs.primary),
           async () => {
-            const page = Math.max(1, args.page);
-            const perpage = args.perpage ?? 20;
+            const page = Math.max(1, cleanArgs.page);
+            const perpage = cleanArgs.perpage ?? 20;
             const skip = (page - 1) * perpage;
             const [rawResults, rawCount] = await Promise.all([
               new FindExecutor(
@@ -425,6 +532,13 @@ abstract class Model {
             };
           },
         );
+        await this.attachRealtime(
+          db,
+          "paginate",
+          cleanArgs as Record<string, unknown>,
+          realtimeOpt,
+        );
+        return res;
       });
     });
   }

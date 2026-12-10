@@ -2,6 +2,7 @@ import type { Router as ClientRouter } from "httpseal/client";
 import type { Router as ServerRouter } from "httpseal/server";
 import { XansqlError } from "./XansqlError.js";
 import type Model from "./model/Model.js";
+import type { XansqlRealtime } from "./realtime/index.js";
 import type { XansqlBridgeAction, XansqlConfig } from "./types.js";
 
 const BRIDGE_ACTIONS = new Set<XansqlBridgeAction>([
@@ -19,6 +20,8 @@ const BRIDGE_ACTIONS = new Set<XansqlBridgeAction>([
   "create",
   "update",
   "delete",
+  "subscribe",
+  "unsubscribe",
 ]);
 
 function encodeBytes(bytes: Uint8Array): string {
@@ -186,6 +189,14 @@ export class XansqlBridge {
     private readonly getConfig: () => XansqlConfig,
     private readonly models: ReadonlyMap<string, Model>,
     readonly isClientBridge: boolean,
+    private readonly realtimeHooks?: {
+      getRealtime: () => XansqlRealtime;
+      onSubscribe: (
+        modelName: string,
+        args: Record<string, any>,
+      ) => Promise<unknown>;
+      onUnsubscribe: (args: Record<string, any>) => unknown;
+    },
   ) {}
 
   get hasFileStorage(): boolean {
@@ -324,6 +335,18 @@ export class XansqlBridge {
         return model.update(args as any);
       case "delete":
         return model.delete(args as any);
+      case "subscribe":
+        if (!this.realtimeHooks) {
+          throw new XansqlError("Realtime is not available on this bridge.", {
+            code: "CONFIG_ERROR",
+            model: modelName,
+            action: "subscribe",
+          });
+        }
+        return this.realtimeHooks.onSubscribe(modelName, args);
+      case "unsubscribe":
+        if (!this.realtimeHooks) return false;
+        return this.realtimeHooks.onUnsubscribe(args);
     }
   }
 
@@ -333,6 +356,19 @@ export class XansqlBridge {
       throw new Error(
         "Xansql.serve() requires a server environment and bridge.basepath.",
       );
+    }
+
+    const realtime = this.realtimeHooks?.getRealtime();
+    if (realtime?.enabled && request.method === "GET") {
+      const reqUrl = new URL(request.url, "http://localhost");
+      const base = config.bridge.basepath.replace(/\/+$/, "");
+      const fullRealtimePath = `${base}${realtime.path}`;
+      if (
+        reqUrl.pathname === fullRealtimePath ||
+        reqUrl.pathname === realtime.path
+      ) {
+        return realtime.handleSseRequest(request);
+      }
     }
 
     if (!this.#server) {

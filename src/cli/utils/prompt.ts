@@ -3,6 +3,7 @@ import {
   confirm,
   intro,
   isCancel,
+  multiselect,
   password,
   select,
   text,
@@ -91,4 +92,22 @@ export async function promptConfirm(
     initialValue,
   });
   return handleCancel(value);
+}
+
+export async function promptMultiselect<T extends string = string>(
+  title: string,
+  options: { label: string; value: T; hint?: string }[],
+  initialValues?: T[],
+): Promise<T[]> {
+  if (options.length === 0) {
+    return [];
+  }
+  ensureTty();
+  const choices = await multiselect({
+    message: title,
+    options: options as any,
+    initialValues,
+    required: false,
+  });
+  return handleCancel(choices) as T[];
 }

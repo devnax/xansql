@@ -21,14 +21,14 @@ function getLocalXansqlEntry(): string | null {
   return null;
 }
 
-function getLocalDialectFile(subpath: string): string | null {
+function getLocalSubmoduleFile(folder: string, subpath: string): string | null {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
-  const candidate = path.resolve(currentDir, "..", "dialect", `${subpath}.ts`);
+  const candidate = path.resolve(currentDir, "..", folder, `${subpath}.ts`);
   if (fs.existsSync(candidate)) return candidate;
   const distCandidate = path.resolve(
     currentDir,
     "..",
-    "dialect",
+    folder,
     `${subpath}.js`,
   );
   if (fs.existsSync(distCandidate)) return distCandidate;
@@ -48,9 +48,15 @@ function getJiti(): Jiti {
   if (localEntry && !fs.existsSync(nodeModulesTarget)) {
     alias.xansql = localEntry;
     for (const dialect of ["Mysql", "Postgres", "Sqlite"]) {
-      const dialectFile = getLocalDialectFile(`${dialect}/index`);
+      const dialectFile = getLocalSubmoduleFile("dialect", `${dialect}/index`);
       if (dialectFile) {
         alias[`xansql/dialect/${dialect}`] = dialectFile;
+      }
+    }
+    for (const cacheMod of ["Memory", "File", "Redis"]) {
+      const cacheFile = getLocalSubmoduleFile("cache", `${cacheMod}/index`);
+      if (cacheFile) {
+        alias[`xansql/cache/${cacheMod}`] = cacheFile;
       }
     }
   }

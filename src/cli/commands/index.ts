@@ -1,3 +1,4 @@
+export { runCachePurge } from "./cachePurge.js";
 export { runInit } from "./init.js";
 export { runList } from "./list.js";
 export { runMakeModel } from "./makeModel.js";

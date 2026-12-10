@@ -171,6 +171,44 @@ export type XansqlMigrationsConfig = {
   table?: string;
 };
 
+export type XansqlRealtimeTransport = "sse" | "ws";
+
+export type XansqlRealtimeAdapter = {
+  publish: (channel: string, payload: string) => Promise<void> | void;
+  subscribe: (
+    channel: string,
+    handler: (payload: string) => void,
+  ) => Promise<(() => Promise<void> | void) | void> | (() => Promise<void> | void);
+};
+
+export type XansqlRealtimeConfig =
+  | boolean
+  | {
+      transport?: XansqlRealtimeTransport;
+      url?: string;
+      path?: string;
+      port?: number;
+      debounceMs?: number;
+      adapter?: XansqlRealtimeAdapter;
+    };
+
+export type XansqlRealtimeEvent = {
+  model: string;
+  table: string;
+  action: "create" | "update" | "delete" | "emit";
+  tables: string[];
+  shard: XansqlShardKey | null;
+  bucket: string;
+  timestamp: number;
+};
+
+export type XansqlRealtimeQueryOption<TResult = any> = {
+  bucket?: string;
+  onUpdate: (data: TResult, event: XansqlRealtimeEvent) => void;
+  onError?: (error: unknown) => void;
+  signal?: AbortSignal;
+};
+
 export type XansqlBridgeAction =
   | "find"
   | "findOne"
@@ -185,7 +223,9 @@ export type XansqlBridgeAction =
   | "avg"
   | "create"
   | "update"
-  | "delete";
+  | "delete"
+  | "subscribe"
+  | "unsubscribe";
 
 export type XansqlBridgeAuthMeta = {
   model: string;
@@ -205,6 +245,7 @@ export type XansqlConfig = {
   migrations?: XansqlMigrationsConfig;
   hooks?: XansqlHooks;
   cache?: XansqlCacheConfig;
+  realtime?: XansqlRealtimeConfig;
   bridge?: {
     basepath: string;
     engine?: DialectEngine;
