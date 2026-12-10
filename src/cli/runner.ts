@@ -33,7 +33,8 @@ export async function runCli(argv: string[]): Promise<void> {
     return getXansqlRoot(process.cwd(), opts.dir);
   };
 
-  const resolveDbArg = (dbArg?: string) => dbArg ?? program.opts<GlobalOptions>().db;
+  const resolveDbArg = (dbArg?: string) =>
+    dbArg ?? program.opts<GlobalOptions>().db;
 
   program
     .command("init")
@@ -44,9 +45,11 @@ export async function runCli(argv: string[]): Promise<void> {
         .choices(["sqlite", "mysql", "postgres"])
         .default("sqlite"),
     )
-    .action(async (db: string | undefined, options: { dialect: DialectEngine }) => {
-      await runInit(getRoot(), resolveDbArg(db) ?? "main", options.dialect);
-    });
+    .action(
+      async (db: string | undefined, options: { dialect: DialectEngine }) => {
+        await runInit(getRoot(), resolveDbArg(db) ?? "main", options.dialect);
+      },
+    );
 
   program
     .command("list")

@@ -23,11 +23,7 @@
     "jsx": "react-jsx",
     "outDir": "./dist",
     "rootDir": "./src",
-    "baseUrl": ".",
-    "paths": {
-      "xansql": ["./src/index.ts"],
-      "xansql/*": ["./src/*"]
-    }
+    "paths": {}
   },
   "include": [
     "src",
