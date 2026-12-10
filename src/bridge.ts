@@ -11,6 +11,7 @@ const BRIDGE_ACTIONS = new Set<XansqlBridgeAction>([
   "findById",
   "aggregate",
   "paginate",
+  "export",
   "exists",
   "count",
   "min",
@@ -317,6 +318,10 @@ export class XansqlBridge {
         return model.aggregate(args as any);
       case "paginate":
         return model.paginate(args as any);
+      case "export": {
+        const res = await model.export({ ...args, trigger: false } as any);
+        return res.json();
+      }
       case "exists":
         return model.exists(args.where, args.options ?? args.debug);
       case "count":

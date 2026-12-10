@@ -258,6 +258,19 @@ const uniqueByAuthor = await PostModel.find({ distinct: ["author"], order: { id:
 const one = await UserModel.findOne({ where: { email: "alice@example.com" } });
 const byId = await UserModel.findById(1, { primary: true }); // bypasses read replicas
 const page = await UserModel.paginate({ page: 1, perpage: 20 });
+
+// Export (always returns Web Response; auto-downloads in browser unless trigger: false)
+const csvResponse = await UserModel.export({
+  format: "csv", // "csv" | "tsv" | "json" | "ndjson" | "sql"
+  where: { active: true },
+  select: { id: true, name: true, email: true },
+  headers: { email: "Email Address" },
+  batchSize: 500,
+  bom: true,
+});
+
+const rawExport = await UserModel.export({ format: "csv", trigger: false });
+const { data, count, filename, mimeType } = await rawExport.json();
 ```
 
 Supported `where` operators: `is`, `not`, `lt`, `lte`, `gt`, `gte`, `between`, `in`, `notIn`, `contains`, `startsWith`, `endsWith`, `mode` (`"default" | "insensitive"`), plus `AND`, `OR`, `NOT`.

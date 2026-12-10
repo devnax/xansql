@@ -65,7 +65,7 @@ export async function DELETE(req: Request) {
 ### Authorization Metadata (`bridge.authorized`)
 
 When `authorized` is provided:
-- `meta` contains `{ model, action, args }` for `/rpc` calls (`find`, `findOne`, `findById`, `aggregate`, `paginate`, `exists`, `count`, `min`, `max`, `sum`, `avg`, `create`, `update`, `delete`, `subscribe`, `unsubscribe`).
+- `meta` contains `{ model, action, args }` for `/rpc` calls (`find`, `findOne`, `findById`, `aggregate`, `paginate`, `export`, `exists`, `count`, `min`, `max`, `sum`, `avg`, `create`, `update`, `delete`, `subscribe`, `unsubscribe`).
 - Return `false` to reject with HTTP `403 Forbidden`.
 
 ---

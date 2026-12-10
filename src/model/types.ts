@@ -205,6 +205,30 @@ export type PaginateArgs<S extends Schema = Schema> = Omit<
   perpage?: number;
 };
 
+export type ExportFormat = "csv" | "tsv" | "json" | "ndjson" | "sql";
+
+export type ExportArgs<S extends Schema = Schema> = Omit<
+  FindArgs<S>,
+  "realtime"
+> & {
+  format?: ExportFormat;
+  headers?: Record<string, string>;
+  batchSize?: number;
+  bom?: boolean;
+  delimiter?: string;
+  pretty?: boolean;
+  filename?: string;
+  trigger?: boolean;
+};
+
+export type ExportPayload = {
+  data: string;
+  format: ExportFormat;
+  mimeType: string;
+  filename: string;
+  count: number;
+};
+
 export type PaginateResult<
   S extends Schema,
   T extends { select?: any } | undefined = undefined,

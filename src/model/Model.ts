@@ -12,6 +12,12 @@ import type {
 import AggregateExecutor from "./build/AggregateExecutor.js";
 import CreateExecutor from "./build/CreateExecutor.js";
 import DeleteExecutor from "./build/DeleteExecutor.js";
+import ExportExecutor, {
+  buildExportResponse,
+  parseExportArgs,
+  stripExportTriggerArgs,
+  triggerBrowserDownload,
+} from "./build/ExportExecutor.js";
 import FindExecutor from "./build/FindExecutor.js";
 import UpdateExecutor from "./build/UpdateExecutor.js";
 import { runAfterModelHook, runBeforeModelHook } from "./hooks.js";
@@ -28,6 +34,8 @@ import type {
   AggregateResult,
   CreateArgs,
   DeleteArgs,
+  ExportArgs,
+  ExportPayload,
   FindArgs,
   FindByIdArgs,
   FindOneArgs,
@@ -540,6 +548,34 @@ abstract class Model {
         );
         return res;
       });
+    });
+  }
+
+  async export<const T extends ExportArgs<this["schema"]> = {}>(
+    args?: T,
+  ): Promise<Response> {
+    return this.runWithError("export", async () => {
+      const db = getModelDb(this);
+      const exportArgs = args as ExportArgs<any> | undefined;
+      const { trigger, findArgs } = parseExportArgs(exportArgs);
+
+      if (db.isBridgeClient) {
+        const bridgeArgs = stripExportTriggerArgs(exportArgs);
+        const payload = await db.callBridge<ExportPayload>(
+          this.table,
+          "export",
+          this.withBridgeShard(db, bridgeArgs),
+        );
+        if (trigger) {
+          triggerBrowserDownload(payload);
+        }
+        return buildExportResponse(payload, trigger);
+      }
+
+      const payload = await db.runWithShard(findArgs.shard, () =>
+        new ExportExecutor(exportArgs, this).execute(),
+      );
+      return buildExportResponse(payload, trigger);
     });
   }
 

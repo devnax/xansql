@@ -40,6 +40,29 @@ const page = await PostModel.paginate({
   order: { id: "desc" },
 });
 // page = { total: 142, page: 1, perpage: 20, pages: 8, results: [...] }
+
+// 6. Export query results (returns Web Response; auto-downloads in browser by default)
+// In Next.js / Hono / Fetch route:
+export async function GET() {
+  return await PostModel.export({
+    format: "csv", // "csv" | "tsv" | "json" | "ndjson" | "sql"
+    where: { status: "published" },
+    select: { id: true, title: true, author: { name: true } },
+    headers: { "author.name": "Author", title: "Post Title" },
+    batchSize: 500,
+    bom: true,
+    order: { id: "asc" },
+  });
+}
+
+// Disable auto-download / inspect payload JSON via res.json()
+const res = await PostModel.export({
+  format: "csv",
+  where: { status: "published" },
+  trigger: false,
+});
+const exported = await res.json();
+// exported = { data, format, mimeType, filename, count }
 ```
 
 ### Read Options Reference
