@@ -1,3 +1,4 @@
+import type { XansqlQueryOptions } from "../types.js";
 import AggregateExecutor from "./build/AggregateExecutor.js";
 import CreateExecutor from "./build/CreateExecutor.js";
 import DeleteExecutor from "./build/DeleteExecutor.js";
@@ -126,7 +127,10 @@ abstract class Model {
         ...(args as FindArgs<this["schema"]>),
         limit: { take: perpage, skip },
       }),
-      this.count(args.where, args.debug),
+      this.count(args.where, {
+        debug: args.debug,
+        primary: args.primary,
+      }),
     ]);
     return {
       total,
@@ -137,25 +141,38 @@ abstract class Model {
     };
   }
 
+  private normalizeQueryOpts(
+    options?: boolean | XansqlQueryOptions,
+  ): XansqlQueryOptions {
+    return typeof options === "boolean" ? { debug: options } : (options ?? {});
+  }
+
   async exists(
     where?: WhereArgs<this["schema"]>,
-    debug?: boolean,
+    options?: boolean | XansqlQueryOptions,
   ): Promise<boolean> {
     const db = getModelDb(this);
     if (db.isBridgeClient) {
-      return db.callBridge<boolean>(this.table, "exists", { where, debug });
+      return db.callBridge<boolean>(this.table, "exists", {
+        where,
+        options,
+      });
     }
-    return (await this.count(where, debug)) > 0;
+    return (await this.count(where, options)) > 0;
   }
 
   async count(
     where?: WhereArgs<this["schema"]>,
-    debug?: boolean,
+    options?: boolean | XansqlQueryOptions,
   ): Promise<number> {
     const db = getModelDb(this);
     if (db.isBridgeClient) {
-      return db.callBridge<number>(this.table, "count", { where, debug });
+      return db.callBridge<number>(this.table, "count", {
+        where,
+        options,
+      });
     }
+    const { debug, primary } = this.normalizeQueryOpts(options);
     const pkCol = findPrimaryKeyColumn(this);
     const res = await this.aggregate({
       where,
@@ -163,6 +180,7 @@ abstract class Model {
         [pkCol]: { count: true },
       } as AggregateArgs<this["schema"]>["select"],
       debug,
+      primary,
     });
     const key = `count_${pkCol}`;
     return res.length ? Number((res[0] as Record<string, unknown>)[key] ?? 0) : 0;
@@ -172,15 +190,17 @@ abstract class Model {
     fn: "min" | "max" | "sum" | "avg",
     column: ScalarKeys<this["schema"]>,
     where?: WhereArgs<this["schema"]>,
-    debug?: boolean,
+    options?: boolean | XansqlQueryOptions,
   ): Promise<number | null> {
     assertScalarColumn(this, column, fn);
+    const { debug, primary } = this.normalizeQueryOpts(options);
     const res = await this.aggregate({
       where,
       select: {
         [column]: { [fn]: true },
       } as AggregateArgs<this["schema"]>["select"],
       debug,
+      primary,
     });
     const key = `${fn}_${column}`;
     if (!res.length) return null;
@@ -191,65 +211,65 @@ abstract class Model {
   async min(
     column: ScalarKeys<this["schema"]>,
     where?: WhereArgs<this["schema"]>,
-    debug?: boolean,
+    options?: boolean | XansqlQueryOptions,
   ): Promise<number | null> {
     const db = getModelDb(this);
     if (db.isBridgeClient) {
       return db.callBridge<number | null>(this.table, "min", {
         column,
         where,
-        debug,
+        options,
       });
     }
-    return this.runColumnAggregate("min", column, where, debug);
+    return this.runColumnAggregate("min", column, where, options);
   }
 
   async max(
     column: ScalarKeys<this["schema"]>,
     where?: WhereArgs<this["schema"]>,
-    debug?: boolean,
+    options?: boolean | XansqlQueryOptions,
   ): Promise<number | null> {
     const db = getModelDb(this);
     if (db.isBridgeClient) {
       return db.callBridge<number | null>(this.table, "max", {
         column,
         where,
-        debug,
+        options,
       });
     }
-    return this.runColumnAggregate("max", column, where, debug);
+    return this.runColumnAggregate("max", column, where, options);
   }
 
   async sum(
     column: ScalarKeys<this["schema"]>,
     where?: WhereArgs<this["schema"]>,
-    debug?: boolean,
+    options?: boolean | XansqlQueryOptions,
   ): Promise<number | null> {
     const db = getModelDb(this);
     if (db.isBridgeClient) {
       return db.callBridge<number | null>(this.table, "sum", {
         column,
         where,
-        debug,
+        options,
       });
     }
-    return this.runColumnAggregate("sum", column, where, debug);
+    return this.runColumnAggregate("sum", column, where, options);
   }
 
   async avg(
     column: ScalarKeys<this["schema"]>,
     where?: WhereArgs<this["schema"]>,
-    debug?: boolean,
+    options?: boolean | XansqlQueryOptions,
   ): Promise<number | null> {
     const db = getModelDb(this);
     if (db.isBridgeClient) {
       return db.callBridge<number | null>(this.table, "avg", {
         column,
         where,
-        debug,
+        options,
       });
     }
-    return this.runColumnAggregate("avg", column, where, debug);
+    return this.runColumnAggregate("avg", column, where, options);
   }
 
   async create<const T extends CreateArgs<this["schema"]>>(

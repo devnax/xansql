@@ -71,6 +71,7 @@ class CreateExecutor {
           select,
           where: { [pkCol]: { in: idChunk } },
           debug: this.args.debug,
+          primary: true,
         },
         this.model,
       ).execute();
@@ -163,12 +164,42 @@ class CreateExecutor {
       const res = await db.query<Record<string, unknown>>(
         sql,
         paramBag.values,
-        this.args.debug,
+        { debug: this.args.debug, skipReplicaSync: true },
       );
 
       let insertId: unknown = data[pkCol] ?? res.insertId;
       if (engine === "postgres" && res.results.length > 0) {
         insertId = res.results[0][pkCol] ?? insertId;
+      }
+
+      if (db.hasReplicaSync) {
+        const hasExplicitPk =
+          pkCol in data && data[pkCol] !== undefined && data[pkCol] !== null;
+        if (hasExplicitPk || insertId === null || insertId === undefined) {
+          const replicaSql = this.buildInsertSql(
+            engine,
+            columnNames,
+            placeholders,
+            pkCol,
+            false,
+          );
+          await db.replicateWrite(replicaSql, paramBag.values);
+        } else {
+          const replicaBag = new SqlParamBag(engine);
+          const replicaCols = [quoteIdent(pkCol, engine), ...columnNames];
+          const replicaPlaceholders = [
+            replicaBag.add(insertId),
+            ...paramBag.values.map((v) => replicaBag.add(v)),
+          ];
+          const replicaSql = this.buildInsertSql(
+            engine,
+            replicaCols,
+            replicaPlaceholders,
+            pkCol,
+            false,
+          );
+          await db.replicateWrite(replicaSql, replicaBag.values);
+        }
       }
 
       if (insertId !== null && insertId !== undefined) {
@@ -209,10 +240,13 @@ class CreateExecutor {
     columnNames: string[],
     placeholders: string[],
     pkCol: string,
+    includeReturning = true,
   ): string {
     const tableIdent = quoteIdent(this.model.table, engine);
     const returning =
-      engine === "postgres" ? ` RETURNING ${quoteIdent(pkCol, engine)}` : "";
+      includeReturning && engine === "postgres"
+        ? ` RETURNING ${quoteIdent(pkCol, engine)}`
+        : "";
 
     if (columnNames.length === 0) {
       if (engine === "mysql") {

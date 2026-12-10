@@ -51,6 +51,7 @@ class DeleteExecutor {
         select: { [pkCol]: true },
         where: this.args.where,
         debug: this.args.debug,
+        primary: true,
       },
       this.model,
     ).execute();
@@ -77,6 +78,7 @@ class DeleteExecutor {
             select: fileSelect,
             where: { [pkCol]: { in: idChunk } },
             debug: false,
+            primary: true,
           },
           this.model,
         ).execute();
@@ -98,6 +100,7 @@ class DeleteExecutor {
             select: this.args.select,
             where: { [pkCol]: { in: idChunk } },
             debug: this.args.debug,
+            primary: true,
           },
           this.model,
         ).execute();
@@ -125,7 +128,11 @@ class DeleteExecutor {
           ? `DELETE ${alias} FROM ${quoteIdent(this.model.table, engine)} AS ${alias} ${wargs.sql}`.trim()
           : `DELETE FROM ${quoteIdent(this.model.table, engine)} AS ${alias} ${wargs.sql}`.trim();
 
-      await db.query(sql, paramBag.values, this.args.debug);
+      await db.query(sql, paramBag.values, {
+        debug: this.args.debug,
+        skipReplicaSync: true,
+      });
+      await db.replicateWrite(sql, paramBag.values);
     }
 
     if (fileRefs.length > 0) {

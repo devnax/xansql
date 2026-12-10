@@ -112,11 +112,10 @@ class AggregateExecutor {
         .replace(/\s+/g, " ")
         .trim();
 
-    const res = await db.query<DialectRow>(
-      sql,
-      paramBag.values,
-      this.args.debug,
-    );
+    const res = await db.query<DialectRow>(sql, paramBag.values, {
+      debug: this.args.debug,
+      primary: this.args.primary,
+    });
 
     return res.results.map((row) => {
       const parsed: Record<string, unknown> = {};

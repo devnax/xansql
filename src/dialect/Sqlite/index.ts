@@ -86,6 +86,35 @@ const SqliteDialect = (
     }
   };
 
+  const backupTo =
+    filePath !== ":memory:" && !options?.readonly
+      ? async (targetPath: string): Promise<void> => {
+          if (typeof window !== "undefined") {
+            throw new Error("SqliteDialect backup can only run on the server.");
+          }
+          const fsPkg = "node:fs";
+          const pathPkg = "node:path";
+          const [fsMod, pathMod] = await Promise.all([
+            import(/* @vite-ignore */ fsPkg),
+            import(/* @vite-ignore */ pathPkg),
+          ]);
+          const fs = (fsMod.default ?? fsMod) as typeof import("node:fs");
+          const path = (pathMod.default ?? pathMod) as typeof import("node:path");
+
+          const db = await getDb();
+          const dir = path.dirname(targetPath);
+          if (!fs.existsSync(dir)) {
+            fs.mkdirSync(dir, { recursive: true });
+          }
+          try {
+            db.pragma("wal_checkpoint(TRUNCATE)");
+          } catch {
+            // ignore if journal mode is not WAL
+          }
+          await db.backup(targetPath);
+        }
+      : undefined;
+
   const close = async (): Promise<void> => {
     if (!initialized) return;
     initialized = false;
@@ -96,8 +125,10 @@ const SqliteDialect = (
 
   return {
     engine: "sqlite",
+    filePath,
     execute,
     withConnection,
+    backupTo,
     close,
   };
 };

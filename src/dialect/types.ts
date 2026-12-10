@@ -11,7 +11,9 @@ export type DialectResult<R = DialectRow> = {
 export type Dialect = {
   engine: DialectEngine;
   supportsTransactions?: boolean;
+  filePath?: string;
   execute: (sql: string, params?: unknown[]) => Promise<DialectResult>;
   withConnection?: <T>(fn: (connDialect: Dialect) => Promise<T>) => Promise<T>;
+  backupTo?: (targetPath: string) => Promise<void>;
   close?: () => Promise<void> | void;
 };

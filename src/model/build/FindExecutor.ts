@@ -119,11 +119,10 @@ class FindExecutor {
       subInfo,
     });
 
-    const queryResult = await db.query<DialectRow>(
-      sql,
-      paramBag.values,
-      this.args.debug,
-    );
+    const queryResult = await db.query<DialectRow>(sql, paramBag.values, {
+      debug: this.args.debug,
+      primary: this.args.primary,
+    });
     const rows = queryResult.results;
     if (rows.length === 0) {
       return [];
@@ -239,6 +238,7 @@ class FindExecutor {
         order: oargs.relationOrders[col],
         limit: largs.relationLimits[col],
         debug: this.args.debug,
+        primary: this.args.primary,
       };
 
       if (isManyField(field)) {

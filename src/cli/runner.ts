@@ -7,6 +7,7 @@ import {
   runMigrate,
   runPush,
   runQuery,
+  runReplicaSync,
   runSeed,
   runStatus,
 } from "./commands/index.js";
@@ -130,6 +131,26 @@ export async function runCli(argv: string[]): Promise<void> {
     .action(async (sql: string, db?: string) => {
       await runQuery(getRoot(), sql, resolveDbArg(db));
     });
+
+  program
+    .command("replica:sync")
+    .description("Sync primary schema and data to configured read replicas")
+    .argument("[db]", "Database name")
+    .option("-f, --force", "Drop and recreate replica tables before syncing")
+    .option("-r, --replica <index>", "Sync only a specific replica (0-based index)")
+    .action(
+      async (
+        db: string | undefined,
+        options: { force?: boolean; replica?: string },
+      ) => {
+        const replicaIdx =
+          options.replica !== undefined ? Number(options.replica) : undefined;
+        await runReplicaSync(getRoot(), resolveDbArg(db), {
+          force: options.force,
+          replica: replicaIdx,
+        });
+      },
+    );
 
   if (argv.length === 0) {
     program.outputHelp();

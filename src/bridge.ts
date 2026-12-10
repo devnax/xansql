@@ -230,17 +230,17 @@ export class XansqlBridge {
       case "paginate":
         return model.paginate(args as any);
       case "exists":
-        return model.exists(args.where, args.debug);
+        return model.exists(args.where, args.options ?? args.debug);
       case "count":
-        return model.count(args.where, args.debug);
+        return model.count(args.where, args.options ?? args.debug);
       case "min":
-        return model.min(args.column, args.where, args.debug);
+        return model.min(args.column, args.where, args.options ?? args.debug);
       case "max":
-        return model.max(args.column, args.where, args.debug);
+        return model.max(args.column, args.where, args.options ?? args.debug);
       case "sum":
-        return model.sum(args.column, args.where, args.debug);
+        return model.sum(args.column, args.where, args.options ?? args.debug);
       case "avg":
-        return model.avg(args.column, args.where, args.debug);
+        return model.avg(args.column, args.where, args.options ?? args.debug);
       case "create":
         return model.create(args as any);
       case "update":

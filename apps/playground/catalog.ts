@@ -796,6 +796,26 @@ await PostModel.delete({ where: { id: post.id } });`,
     run: async () => db.query("SELECT * FROM users"),
   },
   {
+    id: "sec-replica-vs-primary",
+    category: "Transactions & Security",
+    title: "Read Replica vs Primary Override (check server logs)",
+    description:
+      "Runs a default read (routes to replica) and a { primary: true } read (forces primary). Check server console for [xansql:sqlite:replica] vs [xansql:sqlite:primary].",
+    code: `const fromReplica = await UserModel.find({ limit: { take: 2 } });
+const fromPrimary = await UserModel.find({ limit: { take: 2 }, primary: true });`,
+    run: async () => {
+      const [fromReplica, fromPrimary] = await Promise.all([
+        UserModel.find({ select: { id: true, name: true }, limit: { take: 2 } }),
+        UserModel.find({
+          select: { id: true, name: true },
+          limit: { take: 2 },
+          primary: true,
+        }),
+      ]);
+      return { fromReplica, fromPrimary };
+    },
+  },
+  {
     id: "sec-server-sql-inspector",
     category: "Transactions & Security",
     title: "Server SQL Inspector (SELECT / PRAGMA)",

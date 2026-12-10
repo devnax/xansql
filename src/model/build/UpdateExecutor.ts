@@ -67,6 +67,7 @@ class UpdateExecutor {
         select: { [pkCol]: true },
         where: this.args.where,
         debug: this.args.debug,
+        primary: true,
       },
       this.model,
     ).execute();
@@ -151,6 +152,7 @@ class UpdateExecutor {
               select: oldSelect,
               where: { [pkCol]: { in: idChunk } },
               debug: false,
+              primary: true,
             },
             this.model,
           ).execute();
@@ -186,7 +188,11 @@ class UpdateExecutor {
             chunkBag,
           );
           const sql = `UPDATE ${tableRef} SET ${setClauses.join(", ")} ${wargs.sql}`.trim();
-          await db.query(sql, chunkBag.values, this.args.debug);
+          await db.query(sql, chunkBag.values, {
+            debug: this.args.debug,
+            skipReplicaSync: true,
+          });
+          await db.replicateWrite(sql, chunkBag.values);
         }
       }
 
@@ -235,6 +241,7 @@ class UpdateExecutor {
           select,
           where: { [pkCol]: { in: idChunk } },
           debug: this.args.debug,
+          primary: true,
         },
         this.model,
       ).execute();

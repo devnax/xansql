@@ -94,6 +94,14 @@ PostgresDialect({ connectionString: process.env.DATABASE_URL });
 ```ts
 const db = new Xansql({
   dialect: SqliteDialect("./main.sqlite"),
+  replicas: {                  // optional read replicas (same engine as dialect)
+    read: [SqliteDialect("./replica.sqlite")],
+    strategy: "round-robin",   // "round-robin" (default) | "random"
+    fallbackToPrimary: true,   // fallback to primary on replica error (default: true)
+    sync: false,               // set true to replay committed writes to replicas in order
+    syncRetries: 2,            // retries per replica write sync failure before quarantining (default: 2)
+    strictSync: false,         // throw if a replica fails sync after retries (default: false)
+  },
   file: "./uploads",           // directory path or httpseal FileHooks
   debug: true,                 // boolean or (log: XansqlQueryLog) => void
   validate: true,              // enable/disable XQL validation on writes (default: true)
@@ -106,6 +114,7 @@ const db = new Xansql({
     beforeQuery: async (sql, params) => {},
     afterQuery: async (sql, result, params) => result,
     onError: async (error, sql, params) => {},
+    onReplicaSyncError: async ({ error, sql, params, replicaIndex }) => {},
   },
   bridge: {
     basepath: "/xansql",
@@ -170,7 +179,7 @@ const posts = await PostModel.find({
 });
 
 const one = await UserModel.findOne({ where: { email: "alice@example.com" } });
-const byId = await UserModel.findById(1);
+const byId = await UserModel.findById(1, { primary: true }); // bypasses read replicas
 const page = await UserModel.paginate({ page: 1, perpage: 20 });
 ```
 
@@ -264,9 +273,12 @@ npx xansql push [db]
 npx xansql migrate [db] [-n <name>] [-s|--status] [-r|--rollback] [-f|--force]
 npx xansql seed [db]
 npx xansql query "<sql>" [db]
+npx xansql replica:sync [db] [-f|--force] [-r|--replica <index>]
 ```
 
 Global options: `--db <name>` and `--dir <path>` (default `./xansql`).
+
+When `replicas.sync` is `true`, writes replay to replicas in commit order and retry up to `syncRetries` times. Replicas that still fail are quarantined (so subsequent reads never see stale rows and fall back to other healthy replicas or primary) and trigger `hooks.onReplicaSyncError`; running `db.syncReplicas()` or `npx xansql replica:sync` resynchronizes them and restores health (`db.getReplicaStatus()`).
 
 ---
 

@@ -163,6 +163,7 @@ export type FindArgs<
       order?: OrderArgs<S, Depth>;
       group?: ScalarKeys<S>[];
       debug?: boolean;
+      primary?: boolean;
     };
 
 export type FindOneArgs<S extends Schema = Schema> = Omit<
@@ -267,6 +268,7 @@ export type AggregateArgs<S extends Schema = Schema> = {
   order?: { [K in ScalarKeys<S>]?: OrderDirection };
   limit?: LimitArgs;
   debug?: boolean;
+  primary?: boolean;
 };
 
 type AggregateGroupResult<

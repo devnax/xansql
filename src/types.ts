@@ -7,6 +7,38 @@ export type XansqlQueryLog = {
   params?: unknown[];
   durationMs: number;
   engine: DialectEngine;
+  role?: "primary" | "replica";
+};
+
+export type XansqlReplicaStrategy = "round-robin" | "random";
+
+export type XansqlReplicaConfig =
+  | Dialect[]
+  | {
+      read: Dialect[];
+      strategy?: XansqlReplicaStrategy;
+      fallbackToPrimary?: boolean;
+      sync?: boolean;
+      syncRetries?: number;
+      strictSync?: boolean;
+    };
+
+export type XansqlQueryOptions = {
+  debug?: boolean;
+  primary?: boolean;
+  skipReplicaSync?: boolean;
+};
+
+export type XansqlReplicaSyncOptions = {
+  force?: boolean;
+  index?: number;
+};
+
+export type XansqlReplicaSyncErrorInfo = {
+  error: unknown;
+  sql: string;
+  params?: unknown[];
+  replicaIndex: number;
 };
 
 export type XansqlHooks = {
@@ -20,6 +52,7 @@ export type XansqlHooks = {
     params?: unknown[],
   ) => Promise<DialectResult | void> | DialectResult | void;
   onError?: (error: unknown, sql: string, params?: unknown[]) => Promise<void> | void;
+  onReplicaSyncError?: (info: XansqlReplicaSyncErrorInfo) => Promise<void> | void;
 };
 
 export type XansqlMigrationsConfig = {
@@ -51,6 +84,7 @@ export type XansqlBridgeAuthMeta = {
 
 export type XansqlConfig = {
   dialect?: Dialect;
+  replicas?: XansqlReplicaConfig;
   file?: string | FileHooks;
   debug?: boolean | ((log: XansqlQueryLog) => void);
   validate?: boolean;
