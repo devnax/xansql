@@ -1,13 +1,14 @@
 {
   "name": "xansql",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "The full-stack, zero-codegen TypeScript SQL ORM for SQLite, MySQL, and PostgreSQL — featuring declarative relations, schema migrations, query caching, dynamic sharding, read replicas, realtime SSE/WebSocket query buckets, schema transforms, lifecycle hooks, file uploads, and an encrypted browser RPC bridge.",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "xansql": "./dist/cli/index.js"
+    "xansql": "./dist/cli/index.js",
+    "xql": "./dist/cli/index.js"
   },
   "exports": {
     ".": {
@@ -68,7 +69,8 @@
     "test": "node --import jiti/register --test tests/*.test.ts",
     "verify": "npm run typecheck && npm run build && npm test",
     "prepublishOnly": "npm run typecheck && npm run build",
-    "xansql": "node src/cli/index.ts"
+    "xansql": "node src/cli/index.ts",
+    "xql": "node src/cli/index.ts"
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",
@@ -80,6 +82,7 @@
     "xanout": "^1.0.10"
   },
   "peerDependencies": {
+    "@faker-js/faker": ">=8.0.0",
     "better-sqlite3": ">=9.0.0",
     "ioredis": ">=5.0.0",
     "mysql2": ">=3.0.0",
@@ -88,6 +91,9 @@
     "ws": ">=8.0.0"
   },
   "peerDependenciesMeta": {
+    "@faker-js/faker": {
+      "optional": true
+    },
     "better-sqlite3": {
       "optional": true
     },

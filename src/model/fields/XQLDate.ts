@@ -25,6 +25,7 @@ class XQLDate extends XQLField<Date> {
   }
 
   min(date: Date) {
+    this.meta.minDate = date;
     this[SUBSCRIBE]("min", (val, field) => {
       if (val.getTime() < date.getTime()) {
         throw new XansqlError(
@@ -37,6 +38,7 @@ class XQLDate extends XQLField<Date> {
   }
 
   max(date: Date) {
+    this.meta.maxDate = date;
     this[SUBSCRIBE]("max", (val, field) => {
       if (val.getTime() > date.getTime()) {
         throw new XansqlError(

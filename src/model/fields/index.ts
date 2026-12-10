@@ -236,7 +236,10 @@ export type {
   TransformField,
   XQLFieldKind,
   XQLFieldMeta,
+  XQLFieldSeedFn,
+  XQLFieldSeedSource,
   XQLFieldTransform,
+  XQLSeedAlias,
 } from "./XQLField.js";
 export type { ReferentialAction } from "./XQLOne.js";
 export type { InferObjectShape, XQLObjectShape } from "./XQLObject.js";

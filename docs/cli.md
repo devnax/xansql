@@ -1,6 +1,6 @@
 # Xansql CLI
 
-The `xansql` CLI manages multi-database setups under `./xansql` (customizable via `--dir`), schema scaffolding, diff-based migrations with rollback, read replica sync, and cache purging.
+The `xansql` CLI (also available via the `xql` shorthand binary once installed, e.g. `xql seed`) manages multi-database setups under `./xansql` (customizable via `--dir`), schema scaffolding, diff-based migrations with rollback, Faker seeding, read replica sync, and cache purging.
 
 ---
 
@@ -17,7 +17,7 @@ The `xansql` CLI manages multi-database setups under `./xansql` (customizable vi
 
 ### `xansql init [db]`
 
-Initialize `./xansql/<db>` with `config.ts`, `index.ts`, optional starter model, `migrations/`, and `seed/01_init.ts`.
+Initialize `./xansql/<db>` with `config.ts`, `index.ts`, optional starter model, and `migrations/`.
 
 In interactive TTY mode, `init` prompts for:
 1. Database name and dialect (`sqlite` | `mysql` | `postgres`) + connection details
@@ -114,12 +114,18 @@ npx xansql migrate main --shard eu       # run against shard "eu"
 
 ### `xansql seed [db]`
 
-Execute seed scripts sorted alphabetically from `./xansql/<db>/seed/`.
+Interactively prompt for a registered table and row count, then seed realistic rows via `@faker-js/faker` (respecting `XQL.*.seed(...)` hints, field constraints/presets, and `XQL.one(...)` parent relations).
 
 ```bash
+# Interactive prompt (select table -> enter row count)
 npx xansql seed main
-npx xansql seed main --shard us
+
+# Direct non-interactive flags
+npx xansql seed main --model users --count 50
+npx xansql seed main -m posts -c 25 --seed 42 --reset --shard us
 ```
+
+Flags: `-m, --model <name>`, `-c, --count <number>`, `--seed <number>`, `--reset`, `--shard <key>`.
 
 ---
 

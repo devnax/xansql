@@ -23,6 +23,7 @@ class XQLString extends XQLField<string> {
   }
 
   min(length: number) {
+    this.meta.minLength = length;
     this[SUBSCRIBE]("min", (val, field) => {
       if (val.length < length) {
         throw new XansqlError(
@@ -36,6 +37,7 @@ class XQLString extends XQLField<string> {
 
   max(length: number) {
     this.meta.length = length;
+    this.meta.maxLength = length;
     this[SUBSCRIBE]("max", (val, field) => {
       if (val.length > length) {
         throw new XansqlError(
@@ -49,6 +51,7 @@ class XQLString extends XQLField<string> {
 
   length(exactLength: number) {
     this.meta.length = exactLength;
+    this.meta.exactLength = exactLength;
     this[SUBSCRIBE]("length", (val, field) => {
       if (val.length !== exactLength) {
         throw new XansqlError(

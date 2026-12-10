@@ -363,15 +363,6 @@ export default db;
 `;
 }
 
-export function buildSeedTemplate(): string {
-  return `import type Xansql from "xansql";
-
-export default async function seed(db: Xansql) {
-  console.log(\`Seeding database (\${db.config.dialect.engine})...\`);
-}
-`;
-}
-
 export function buildModelTemplate(className: string, tableName: string): string {
   return `import { Model, XQL } from "xansql";
 

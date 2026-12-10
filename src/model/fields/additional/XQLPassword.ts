@@ -14,6 +14,7 @@ class XQLPassword extends XQLString {
   }
 
   strong() {
+    this.meta.strongPassword = true;
     return this.regex(
       STRONG_PASSWORD_REGEX,
       (field) =>

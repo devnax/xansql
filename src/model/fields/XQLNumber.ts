@@ -44,6 +44,7 @@ class XQLNumber extends XQLField<number> {
   }
 
   min(value: number) {
+    this.meta.min = value;
     this[SUBSCRIBE]("min", (val, field) => {
       if (val < value) {
         throw new XansqlError(
@@ -56,6 +57,7 @@ class XQLNumber extends XQLField<number> {
   }
 
   max(value: number) {
+    this.meta.max = value;
     this[SUBSCRIBE]("max", (val, field) => {
       if (val > value) {
         throw new XansqlError(

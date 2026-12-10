@@ -45,8 +45,8 @@ export async function runCli(argv: string[]): Promise<void> {
 
   program
     .name("xansql")
-    .description(pc.cyan("Xansql CLI"))
-    .showHelpAfterError(pc.dim('(Run "xansql --help" for usage)'))
+    .description(pc.cyan("Xansql CLI (also available as `xql`)"))
+    .showHelpAfterError(pc.dim('(Run "xansql --help" or "xql --help" for usage)'))
     .option("--db <name>", "Target database name")
     .option("--dir <path>", "Custom xansql root folder (default: ./xansql)");
 
@@ -256,12 +256,40 @@ export async function runCli(argv: string[]): Promise<void> {
 
   program
     .command("seed")
-    .description("Run seed scripts in /xansql/<db>/seed")
+    .description("Seed fake rows into a table using Faker and XQL schema rules")
     .argument("[db]", "Database name")
+    .option("-m, --model <name>", "Model class or table name to seed")
+    .option("-c, --count <number>", "Number of rows to generate")
+    .option("--seed <number>", "Deterministic Faker seed number")
+    .option("--reset", "Clear existing rows in target table before seeding")
     .option("--shard <key>", "Target a specific shard key")
-    .action(async (db: string | undefined, options: { shard?: string }) => {
-      await runSeed(getRoot(), resolveDbArg(db), options);
-    });
+    .action(
+      async (
+        db: string | undefined,
+        options: {
+          model?: string;
+          count?: string;
+          seed?: string;
+          reset?: boolean;
+          shard?: string;
+        },
+      ) => {
+        const count =
+          options.count !== undefined ? Number(options.count) : undefined;
+        const seedNum =
+          options.seed !== undefined ? Number(options.seed) : undefined;
+        if (seedNum !== undefined && !Number.isFinite(seedNum)) {
+          throw new Error(`Invalid --seed "${options.seed}".`);
+        }
+        await runSeed(getRoot(), resolveDbArg(db), {
+          model: options.model,
+          count,
+          seed: seedNum,
+          reset: options.reset,
+          shard: options.shard,
+        });
+      },
+    );
 
   program
     .command("make:model")

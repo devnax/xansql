@@ -134,6 +134,7 @@ Define tables by extending `Model` (`table` + `schema`) and registering them wit
 | `.unique()` | Emits a SQL `UNIQUE` constraint during migrations/push |
 | `.index()` | Emits a database `INDEX` on the column |
 | `.transform((val, row) => next)` | Transforms read outputs while keeping write input types raw |
+| `.seed(source)` | Faker hint (`"name"`, `"location.city"`, array, or `(faker, i) => val`) used by `xansql seed` |
 
 #### Core & Structured Types
 
@@ -638,7 +639,7 @@ npx xansql status [db] [--shard <key>]
 npx xansql make:model <Name> [db]
 npx xansql push [db] [--shard <key>]
 npx xansql migrate [db] [-n <name>] [-s|--status] [-r|--rollback] [-f|--force] [--shard <key>]
-npx xansql seed [db] [--shard <key>]
+npx xansql seed [db] [-m|--model <name>] [-c|--count <n>] [--seed <n>] [--reset] [--shard <key>]
 npx xansql query "<sql>" [db] [--shard <key>]
 npx xansql replica:sync [db] [-f|--force] [-r|--replica <index>]
 npx xansql cache:purge [db] [-a|--all] [-k|--key <key>] [--tag <tag>] [-t|--table <table>] [--shard <key>] [-e|--expired-only]
@@ -646,7 +647,7 @@ npx xansql cache:purge [db] [-a|--all] [-k|--key <key>] [--tag <tag>] [-t|--tabl
 
 Interactive `xansql init` prompts via a feature checklist for Browser Bridge & File Uploads, Query Caching (`built-in`, `MemoryCacheAdapter`, `FileCacheAdapter`, `RedisCacheAdapter`), Realtime Updates (`SSE` or `WebSocket`), `idleTimeout`, Dynamic Sharding, Read Replicas, Lifecycle Hooks, and Debug logging.
 
-Global options: `--db <name>` and `--dir <path>` (default `./xansql`).
+Global options: `--db <name>` and `--dir <path>` (default `./xansql`). Once `xansql` is installed, the **`xql`** shorthand binary is also available (`npx xql seed`, `npx xql push`, etc.).
 
 ---
 

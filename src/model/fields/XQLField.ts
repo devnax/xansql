@@ -21,6 +21,63 @@ export type XQLFieldKind =
   | "one"
   | "many";
 
+export type XQLSeedAlias =
+  | "name"
+  | "fullName"
+  | "firstName"
+  | "lastName"
+  | "email"
+  | "username"
+  | "password"
+  | "phone"
+  | "url"
+  | "avatar"
+  | "image"
+  | "slug"
+  | "uuid"
+  | "ip"
+  | "city"
+  | "country"
+  | "address"
+  | "zip"
+  | "company"
+  | "jobTitle"
+  | "title"
+  | "description"
+  | "sentence"
+  | "paragraph"
+  | "word"
+  | "price"
+  | "amount"
+  | "token"
+  | "date"
+  | "pastDate"
+  | "futureDate"
+  | "boolean"
+  | "person.fullName"
+  | "person.firstName"
+  | "person.lastName"
+  | "internet.email"
+  | "internet.username"
+  | "internet.url"
+  | "location.city"
+  | "location.country"
+  | "commerce.productName"
+  | "commerce.price"
+  | "lorem.sentence"
+  | "lorem.paragraph"
+  | (string & {});
+
+export type XQLFieldSeedFn<T = unknown> = (
+  faker: any,
+  index: number,
+) => T | Promise<T>;
+
+export type XQLFieldSeedSource<T = unknown> =
+  | XQLSeedAlias
+  | readonly T[]
+  | XQLFieldSeedFn<T>;
+
 export type XQLFieldMeta<T = unknown> = {
   kind: XQLFieldKind;
   nullable: boolean;
@@ -30,6 +87,16 @@ export type XQLFieldMeta<T = unknown> = {
   defaultValue?: T | (() => T);
   primary?: boolean;
   length?: number;
+  minLength?: number;
+  maxLength?: number;
+  exactLength?: number;
+  min?: number;
+  max?: number;
+  minDate?: Date;
+  maxDate?: Date;
+  minItems?: number;
+  maxItems?: number;
+  strongPassword?: boolean;
   precision?: number;
   scale?: number;
   numericMode?: "int" | "float" | "decimal";
@@ -37,6 +104,7 @@ export type XQLFieldMeta<T = unknown> = {
   onUpdate?: boolean;
   enumValues?: readonly string[];
   mimeTypes?: readonly string[];
+  seed?: XQLFieldSeedSource<any>;
 };
 
 export function isPlainObject(
@@ -128,6 +196,14 @@ class XQLField<T = unknown> {
 
   index<Self extends Omit<XQLField<any>, "_valueType">>(this: Self): Self {
     (this as unknown as XQLField<any>).meta.indexed = true;
+    return this;
+  }
+
+  seed<Self extends Omit<XQLField<any>, "_valueType">>(
+    this: Self,
+    source: XQLFieldSeedSource<any>,
+  ): Self {
+    (this as unknown as XQLField<any>).meta.seed = source;
     return this;
   }
 

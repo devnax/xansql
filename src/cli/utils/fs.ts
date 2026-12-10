@@ -13,10 +13,6 @@ export function getMigrationsDir(dbDir: string, customDir?: string): string {
     : path.join(dbDir, "migrations");
 }
 
-export function getSeedsDir(dbDir: string): string {
-  return path.join(dbDir, "seed");
-}
-
 export function formatDisplayPath(targetPath: string): string {
   const rel = path.relative(process.cwd(), targetPath).replace(/\\/g, "/");
   if (!rel) return ".";

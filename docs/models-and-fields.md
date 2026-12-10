@@ -52,6 +52,7 @@ Every `XQL` field builder supports:
 | `.unique()` | Emits SQL `UNIQUE` constraint during migrations/push |
 | `.index()` | Emits database `INDEX` on the column |
 | `.transform((val, row) => next)` | Transforms read output values while keeping write input types raw ([transforms.md](./transforms.md)) |
+| `.seed(source)` | Configures `@faker-js/faker` alias/path (`"name"`, `"location.city"`), array of choices, or generator `(faker, index) => value` for `xansql seed` |
 
 ---
 

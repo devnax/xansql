@@ -162,21 +162,13 @@ export default UserSchema;
     const sqlFilesV2 = fs.readdirSync(migrationsDir).filter((f) => f.endsWith(".sql"));
     assert.equal(sqlFilesV2.length, 2);
 
-    // Seed script creates a user
-    fs.writeFileSync(
-      path.join(dbDir, "seed", "01_init.ts"),
-      `import type Xansql from "xansql";
-export default async function seed(db: Xansql) {
-  await db.query('INSERT INTO "users" ("name") VALUES (?)', ["Seeded"]);
-}
-`,
-      "utf8",
-    );
-    runCliCmd(["--dir", root, "seed", "main"]);
+    // Seed schema-driven fake rows via CLI
+    assert.equal(fs.existsSync(path.join(dbDir, "seed")), false);
+    runCliCmd(["--dir", root, "seed", "main", "--model", "users", "--count", "3", "--seed", "7"]);
 
     const checkDialect = SqliteDialect(sqliteFile);
-    const seededRows = await checkDialect.execute('SELECT "name" FROM "users"');
-    assert.deepEqual(seededRows.results, [{ name: "Seeded" }]);
+    const seededRows = await checkDialect.execute('SELECT "id", "name" FROM "users"');
+    assert.equal(seededRows.results.length, 3);
     await checkDialect.close?.();
 
     // Rollback v2 drops column "name"

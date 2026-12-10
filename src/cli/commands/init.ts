@@ -5,7 +5,6 @@ import {
   ensureDir,
   formatDisplayPath,
   getMigrationsDir,
-  getSeedsDir,
   toSnakePlural,
 } from "../utils/fs.js";
 import {
@@ -20,7 +19,6 @@ import {
   buildConfigTemplate,
   buildIndexTemplate,
   buildModelTemplate,
-  buildSeedTemplate,
   type InitCacheAdapter,
   type InitTemplateOptions,
 } from "../utils/templates.js";
@@ -491,8 +489,6 @@ export async function runInit(
   const configPath = path.join(dbDir, "config.ts");
   const indexPath = path.join(dbDir, "index.ts");
   const migrationsDir = getMigrationsDir(dbDir);
-  const seedsDir = getSeedsDir(dbDir);
-  const sampleSeedPath = path.join(seedsDir, "01_init.ts");
 
   const starterClassName = starterModel
     ? starterModel.endsWith("Schema")
@@ -505,7 +501,6 @@ export async function runInit(
     async () => {
       ensureDir(dbDir);
       ensureDir(migrationsDir);
-      ensureDir(seedsDir);
 
       if (overwrite || !fs.existsSync(configPath)) {
         fs.writeFileSync(
@@ -534,9 +529,6 @@ export async function runInit(
           buildIndexTemplate(starterClassName),
           "utf8",
         );
-      }
-      if (overwrite || !fs.existsSync(sampleSeedPath)) {
-        fs.writeFileSync(sampleSeedPath, buildSeedTemplate(), "utf8");
       }
     },
     `Initialized database ${pc.bold(dbName)} at ${pc.dim(formatDisplayPath(dbDir))} ${pc.cyan(`(${engine})`)}`,

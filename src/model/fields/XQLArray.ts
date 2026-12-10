@@ -28,6 +28,7 @@ class XQLArray<T extends XQLField<any>> extends XQLField<T["_valueType"][]> {
   }
 
   min(length: number) {
+    this.meta.minItems = length;
     this[SUBSCRIBE]("min", (val, field) => {
       if (val.length < length) {
         throw new XansqlError(
@@ -40,6 +41,7 @@ class XQLArray<T extends XQLField<any>> extends XQLField<T["_valueType"][]> {
   }
 
   max(length: number) {
+    this.meta.maxItems = length;
     this[SUBSCRIBE]("max", (val, field) => {
       if (val.length > length) {
         throw new XansqlError(
@@ -52,6 +54,8 @@ class XQLArray<T extends XQLField<any>> extends XQLField<T["_valueType"][]> {
   }
 
   length(exactLength: number) {
+    this.meta.minItems = exactLength;
+    this.meta.maxItems = exactLength;
     this[SUBSCRIBE]("length", (val, field) => {
       if (val.length !== exactLength) {
         throw new XansqlError(
