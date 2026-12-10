@@ -101,6 +101,7 @@ await db.close();
 - **[Models & `XQL` Fields](./models-and-fields.md)** — `Model`, core types, structured JSON types (`object`, `array`, `record`, `tuple`, `union`), modifiers, and presets.
 - **[Relations](./relations.md)** — `XQL.one()`, `XQL.many()`, `onDelete` / `onUpdate` cascades, nested `select`, `where` (`EXISTS`), `order`, `limit`, and nested writes.
 - **[Queries, Mutations & Aggregations](./queries.md)** — `find`, `findOne`, `findById`, `paginate`, `where` operators, `create`, `update`, `delete`, `aggregate`, helpers, and `db.query()`.
+- **[Exporting Data (`Model.export()`)](./export.md)** — Export queries to CSV, TSV, JSON, NDJSON, or SQL as a Web `Response` (`trigger: true` auto-download or `trigger: false` JSON payload).
 - **[Schema Transforms (`.transform()`)](./transforms.md)** — Field output transforms, key removal (`undefined`), nested relations, composite fields, `transform: false`, and file-storage safety.
 - **[Error Handling (`XansqlError`)](./errors.md)** — Error codes, metadata (`model`, `table`, `field`, `action`, `dbCode`), and server/client parity.
 
@@ -114,5 +115,6 @@ await db.close();
 ### Full-Stack, Realtime & Tooling
 - **[Realtime Updates (SSE & WebSocket)](./realtime.md)** — Query buckets, default SSE over `db.serve()`, optional WebSockets (`transport: "ws"`), `AbortSignal`, `db.emitRealtime()`, pub/sub `adapter`.
 - **[Encrypted Browser Bridge & File Storage](./bridge-and-files.md)** — `httpseal` RPC bridge (`db.serve()`), `bridge.authorized`, Next.js / Express setup, and chunked file uploads (`XQL.file`, `XQL.photo`).
-- **[CLI & Migrations](./cli.md)** — Interactive `xansql init`, `status`, `push`, `migrate`, `seed`, `make:model`, `query`, `replica:sync`, `cache:purge`, `--shard`.
+- **[CLI & Migrations](./cli.md)** — Interactive `xansql init`, `status`, `push`, `migrate`, `seed`, `make:model`, `query`, `replica:sync`, `cache:purge`, `--shard` (and `xql` shorthand).
+- **[Schema-Driven Seeding (`XQL.*.seed()` & `xansql seed`)](./seed.md)** — Fake data generation with `@faker-js/faker`, field `.seed()` aliases/paths/callbacks, constraint inference, and parent relation auto-seeding.
 - **[Full-Stack Examples & Recipes](./examples.md)** — Copy-paste production examples (Next.js App Router + Realtime SSE + Auth + Uploads, Express + WebSockets + Redis, Multi-Tenant SaaS Sharding).
