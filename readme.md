@@ -16,7 +16,31 @@ Type-safe, multi-dialect SQL ORM for Node.js and TypeScript with schema-driven m
 - **Dynamic sharding:** Route queries, mutations, transactions, and cache dynamically across keyed/hashed/resolved shard `Dialect`s via `{ shard }` or `AsyncLocalStorage`-isolated `db.withShard(key, fn)`.
 - **Unified error handling (`XansqlError`):** Consistent field validation and database errors carrying `code`, `model`, `table`, `field`, `action`, and `dbCode` on both server and browser bridge.
 - **Encrypted browser bridge:** Optional `httpseal` RPC bridge (`db.serve()`) executing allowlisted `Model` actions on the server (no raw SQL accepted from browsers) plus chunked file uploads (`XQL.file`, `XQL.photo`).
-- **CLI & Migrations:** `xansql init`, `status`, `push`, `migrate` (with diffing, `--name`, `--status`, `--rollback`, `--force`), `seed`, `make:model`, `list`, and `query`.
+- **Realtime updates (SSE & WebSocket):** Query buckets for `find`/`findOne`/`findById`/`paginate` using default **SSE** over `db.serve()` (`realtime: true`) or optional **WebSockets** (`transport: "ws"` / `db.attachWebSocket`), with transaction buffering and pub/sub adapter support.
+- **Schema transforms & idle timeout:** Output transformations via `XQLField.transform()` and per-dialect `idleTimeout` auto-close with transparent reconnect.
+- **CLI & Migrations:** Interactive `xansql init`, `status`, `push`, `migrate` (diffing, `--name`, `--status`, `--rollback`, `--force`), `seed`, `make:model`, `list`, `query`, `replica:sync`, and `cache:purge` (with `--shard` support).
+
+---
+
+## Documentation
+
+Full feature guides and full-stack examples live in [`docs/`](./docs/README.md):
+
+- [Configuration & Dialects](./docs/config.md)
+- [Models & `XQL` Fields](./docs/models-and-fields.md)
+- [Relations](./docs/relations.md)
+- [Queries, Mutations & Aggregations](./docs/queries.md)
+- [Schema Transforms (`.transform()`)](./docs/transforms.md)
+- [Transactions](./docs/transactions.md)
+- [Query Caching](./docs/cache.md)
+- [Dynamic Sharding](./docs/sharding.md)
+- [Read Replicas](./docs/replicas.md)
+- [Lifecycle Hooks](./docs/hooks.md)
+- [Realtime Updates (SSE & WebSocket)](./docs/realtime.md)
+- [Encrypted Browser Bridge & Files](./docs/bridge-and-files.md)
+- [Error Handling (`XansqlError`)](./docs/errors.md)
+- [CLI & Migrations](./docs/cli.md)
+- [Full-Stack Examples & Recipes](./docs/examples.md)
 
 ---
 
