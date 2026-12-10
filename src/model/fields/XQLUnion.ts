@@ -1,4 +1,4 @@
-import XQLField, { SUBSCRIBE } from "./XQLField";
+import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLUnion<const T extends readonly XQLField<any>[]> extends XQLField<
   T[number]["_valueType"]

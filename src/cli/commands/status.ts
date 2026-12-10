@@ -1,6 +1,6 @@
-import { resolveDatabases } from "../discovery";
-import { loadDatabase } from "../loader";
-import { chalk, pc, withSpinner } from "../utils/ui";
+import { resolveDatabases } from "../discovery.js";
+import { loadDatabase } from "../loader.js";
+import { chalk, pc, withSpinner } from "../utils/ui.js";
 
 export async function runStatus(
   rootDir: string,
@@ -26,6 +26,8 @@ export async function runStatus(
       console.error(
         `${chalk.red("[FAIL]")} ${chalk.bold(name)} ${pc.dim(`(${engine})`)} — ${chalk.red(msg)}`,
       );
+    } finally {
+      await db.close();
     }
   }
 }

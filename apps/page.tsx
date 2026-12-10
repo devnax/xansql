@@ -1,566 +1,300 @@
-import React, { useEffect, useState } from "react";
-import db, { PostModel, UserMetaModel, UserModel } from "../xansql/main/index";
-
-type Mode = "bridge" | "server";
+import React, { useEffect, useMemo, useState } from "react";
+import { PostModel, UserMetaModel, UserModel } from "../xansql/main/index";
+import {
+  CATEGORIES,
+  FEATURE_TESTS,
+  clearPlaygroundData,
+  seedSampleDataset,
+  type FeatureCategory,
+  type FeatureTest,
+  type PlaygroundContext,
+} from "./playground/catalog";
 
 type LogEntry = {
-  id: number;
-  time: string;
-  mode: "CLIENT BRIDGE" | "SERVER ROUTE";
-  action: string;
+  id: string;
+  testId: string;
+  title: string;
+  category: string;
   ok: boolean;
   ms: number;
-  payload: unknown;
+  time: string;
+  output: unknown;
 };
 
-const ROLES = ["admin", "editor", "viewer"] as const;
-const STATUSES = ["draft", "published", "archived"] as const;
+type CardStatus = {
+  ok: boolean;
+  ms: number;
+  note: string;
+};
 
 const page = () => {
-  const [mode, setMode] = useState<Mode>("bridge");
-  const [loading, setLoading] = useState(false);
+  const [activeCategory, setActiveCategory] = useState<
+    "All" | FeatureCategory
+  >("All");
+  const [filterText, setFilterText] = useState("");
+  const [runningId, setRunningId] = useState<string | null>(null);
+  const [busyGlobal, setBusyGlobal] = useState(false);
 
   const [users, setUsers] = useState<any[]>([]);
-  const [posts, setPosts] = useState<any[]>([]);
-  const [metas, setMetas] = useState<any[]>([]);
-  const [uploads, setUploads] = useState<any[]>([]);
-  const [aggregates, setAggregates] = useState<any>(null);
-  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [counts, setCounts] = useState({
+    users: 0,
+    posts: 0,
+    metas: 0,
+    uploads: 0,
+  });
 
-  // User form state
-  const [uName, setUName] = useState("");
-  const [uEmail, setUEmail] = useState("");
-  const [uRole, setURole] = useState<(typeof ROLES)[number]>("viewer");
-  const [uAge, setUAge] = useState("24");
-  const [uActive, setUActive] = useState(true);
-  const [uCreator, setUCreator] = useState("");
-  const [uMetaKey, setUMetaKey] = useState("");
-  const [uMetaVal, setUMetaVal] = useState("");
-  const [uAvatar, setUAvatar] = useState<File | null>(null);
-
-  // Post form state
-  const [pTitle, setPTitle] = useState("");
-  const [pBody, setPBody] = useState("");
-  const [pStatus, setPStatus] =
-    useState<(typeof STATUSES)[number]>("published");
-  const [pViews, setPViews] = useState("10");
-  const [pRating, setPRating] = useState("4.8");
-  const [pTags, setPTags] = useState("xansql, demo");
-  const [pAuthor, setPAuthor] = useState("");
-  const [pCover, setPCover] = useState<File | null>(null);
-
-  // Post filter state
-  const [searchTitle, setSearchTitle] = useState("");
-  const [filterStatus, setFilterStatus] = useState("");
-
-  // Meta form state
-  const [mUser, setMUser] = useState("");
-  const [mKey, setMKey] = useState("theme");
-  const [mVal, setMVal] = useState("dark");
-
-  // Standalone file + SQL inspector state
-  const [testFile, setTestFile] = useState<File | null>(null);
-  const [lastFileId, setLastFileId] = useState("");
+  // Shared interactive playground parameters
+  const [sampleUserId, setSampleUserId] = useState<string>("");
+  const [searchTerm, setSearchTerm] = useState("50%");
+  const [pageNumber, setPageNumber] = useState("1");
+  const [perPage, setPerPage] = useState("2");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploadedFileId, setUploadedFileId] = useState("");
   const [sqlText, setSqlText] = useState(
     "SELECT id, name, email, role FROM users ORDER BY id ASC;",
   );
 
-  const pushLog = (
-    source: "CLIENT BRIDGE" | "SERVER ROUTE",
-    action: string,
-    ok: boolean,
-    ms: number,
-    payload: unknown,
-  ) => {
-    setLogs((prev) => [
-      {
-        id: Date.now() + Math.random(),
-        time: new Date().toLocaleTimeString(),
-        mode: source,
-        action,
-        ok,
-        ms: Math.round(ms),
-        payload,
-      },
-      ...prev.slice(0, 29),
-    ]);
-  };
+  const [cardStatuses, setCardStatuses] = useState<Record<string, CardStatus>>(
+    {},
+  );
+  const [logs, setLogs] = useState<LogEntry[]>([]);
 
-  async function runAction<T>(
-    action: string,
-    fn: () => Promise<T>,
-    overrideSource?: "CLIENT BRIDGE" | "SERVER ROUTE",
-  ): Promise<T | null> {
-    const source =
-      overrideSource ?? (mode === "bridge" ? "CLIENT BRIDGE" : "SERVER ROUTE");
-    const t0 = performance.now();
-    setLoading(true);
+  async function refreshOverview() {
     try {
-      const result = await fn();
-      pushLog(source, action, true, performance.now() - t0, result);
-      return result;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      pushLog(source, action, false, performance.now() - t0, { error: msg });
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  }
+      const [uList, pCount, mCount, uploadsRes] = await Promise.all([
+        UserModel.find({
+          select: { id: true, name: true, role: true },
+          order: { id: "asc" },
+        }),
+        PostModel.count(),
+        UserMetaModel.count(),
+        fetch("/api/server/uploads")
+          .then((r) => r.json())
+          .catch(() => ({ files: [] })),
+      ]);
 
-  async function fetchUploads() {
-    try {
-      const r = await fetch("/api/server/uploads");
-      const j = await r.json();
-      if (j.ok) setUploads(j.files ?? []);
-    } catch {
-      // ignore
-    }
-  }
-
-  async function refreshAll(activeMode: Mode = mode) {
-    const t0 = performance.now();
-    setLoading(true);
-    try {
-      if (activeMode === "bridge") {
-        const postWhere: any = {};
-        if (searchTitle.trim()) {
-          postWhere.title = { contains: searchTitle.trim() };
-        }
-        if (filterStatus) {
-          postWhere.status = filterStatus;
-        }
-
-        const [uRows, pRows, mRows, pAgg] = await Promise.all([
-          UserModel.find({
-            select: {
-              id: true,
-              name: true,
-              email: true,
-              role: true,
-              active: true,
-              age: true,
-              avatar: true,
-              createdAt: true,
-              creator: { id: true, name: true },
-              creators: { id: true, name: true },
-              metas: { id: true, key: true, value: true },
-              posts: { id: true, title: true, status: true },
-            },
-            order: { id: "asc", posts: { id: "desc" } },
-          }),
-          PostModel.find({
-            where: Object.keys(postWhere).length ? postWhere : undefined,
-            select: {
-              id: true,
-              title: true,
-              body: true,
-              status: true,
-              views: true,
-              rating: true,
-              tags: true,
-              cover: true,
-              author: { id: true, name: true, role: true },
-            },
-            order: { id: "desc" },
-          }),
-          UserMetaModel.find({
-            select: {
-              id: true,
-              key: true,
-              value: true,
-              user: { id: true, name: true },
-            },
-            order: { id: "asc" },
-          }),
-          PostModel.aggregate({
-            select: {
-              views: {
-                count: true,
-                sum: true,
-                avg: true,
-                min: true,
-                max: true,
-              },
-              rating: { avg: true },
-            },
-          }),
-        ]);
-
-        setUsers(uRows);
-        setPosts(pRows);
-        setMetas(mRows);
-        setAggregates(pAgg[0] ?? null);
-        if (!pAuthor && uRows[0]) setPAuthor(String(uRows[0].id));
-        if (!mUser && uRows[0]) setMUser(String(uRows[0].id));
-        pushLog(
-          "CLIENT BRIDGE",
-          "refreshAll (find + aggregate)",
-          true,
-          performance.now() - t0,
-          {
-            users: uRows.length,
-            posts: pRows.length,
-            metas: mRows.length,
-            aggregates: pAgg[0] ?? null,
-          },
-        );
-      } else {
-        const res = await fetch("/api/server/overview");
-        const data = await res.json();
-        if (!res.ok || !data.ok)
-          throw new Error(data.error ?? "Server overview failed");
-        setUsers(data.users ?? []);
-        setPosts(data.posts ?? []);
-        setMetas(data.metas ?? []);
-        setAggregates(data.aggregates ?? null);
-        if (!pAuthor && data.users?.[0]) setPAuthor(String(data.users[0].id));
-        if (!mUser && data.users?.[0]) setMUser(String(data.users[0].id));
-        pushLog(
-          "SERVER ROUTE",
-          "GET /api/server/overview",
-          true,
-          performance.now() - t0,
-          {
-            engine: data.engine,
-            counts: data.counts,
-            aggregates: data.aggregates,
-          },
-        );
+      setUsers(uList);
+      if (!sampleUserId && uList[0]) {
+        setSampleUserId(String(uList[0].id));
+      } else if (
+        sampleUserId &&
+        !uList.some((u) => String(u.id) === sampleUserId)
+      ) {
+        setSampleUserId(uList[0] ? String(uList[0].id) : "");
       }
-      await fetchUploads();
+
+      setCounts({
+        users: uList.length,
+        posts: pCount,
+        metas: mCount,
+        uploads: Array.isArray(uploadsRes?.files) ? uploadsRes.files.length : 0,
+      });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      pushLog(
-        activeMode === "bridge" ? "CLIENT BRIDGE" : "SERVER ROUTE",
-        "refreshAll",
-        false,
-        performance.now() - t0,
-        { error: msg },
-      );
-    } finally {
-      setLoading(false);
+      pushLog({
+        testId: "refresh",
+        title: "Refresh Overview",
+        category: "Setup",
+        ok: false,
+        ms: 0,
+        output: { error: err instanceof Error ? err.message : String(err) },
+      });
     }
   }
 
   useEffect(() => {
-    refreshAll("bridge");
+    refreshOverview();
   }, []);
 
-  async function handleCreateUser(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await runAction("Create User", async () => {
-      const payload: any = {
-        name: uName,
-        email: uEmail,
-        role: uRole,
-        active: uActive,
-        age: uAge ? Number(uAge) : null,
-        creator: uCreator ? Number(uCreator) : null,
-      };
-      if (uMetaKey.trim() && uMetaVal.trim()) {
-        payload.metas = [{ key: uMetaKey.trim(), value: uMetaVal.trim() }];
-      }
-      if (mode === "bridge") {
-        if (uAvatar) payload.avatar = uAvatar;
-        return await UserModel.create({
-          data: payload,
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            role: true,
-            avatar: true,
-            creator: { id: true, name: true },
-            metas: { id: true, key: true, value: true },
-          },
-        });
-      }
-      const r = await fetch("/api/server/users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+  function buildContext(): PlaygroundContext {
+    return {
+      sampleUserId: sampleUserId ? Number(sampleUserId) : null,
+      samplePostId: null,
+      searchTerm,
+      pageNumber: Math.max(1, Number(pageNumber) || 1),
+      perPage: Math.max(1, Number(perPage) || 2),
+      selectedFile,
+      uploadedFileId,
+      sqlText,
+      setUploadedFileId,
+    };
+  }
+
+  function pushLog(entry: Omit<LogEntry, "id" | "time">) {
+    setLogs((prev) => [
+      {
+        ...entry,
+        id: `${Date.now()}-${Math.random()}`,
+        time: new Date().toLocaleTimeString(),
+      },
+      ...prev.slice(0, 49),
+    ]);
+  }
+
+  async function runSingleTest(test: FeatureTest) {
+    setRunningId(test.id);
+    const t0 = performance.now();
+    try {
+      const result = await test.run(buildContext());
+      const ms = Math.round(performance.now() - t0);
+      const ok = !test.expectsError;
+      const note = test.expectsError
+        ? "Unexpected success (expected error)"
+        : "Passed";
+      setCardStatuses((prev) => ({
+        ...prev,
+        [test.id]: { ok, ms, note },
+      }));
+      pushLog({
+        testId: test.id,
+        title: test.title,
+        category: test.category,
+        ok,
+        ms,
+        output: result,
       });
-      const j = await r.json();
-      if (!r.ok || !j.ok) throw new Error(j.error ?? "Create user failed");
-      return j;
-    });
-    if (res) {
-      setUName("");
-      setUEmail("");
-      setUMetaKey("");
-      setUMetaVal("");
-      setUAvatar(null);
-      await refreshAll();
+    } catch (err) {
+      const ms = Math.round(performance.now() - t0);
+      const message = err instanceof Error ? err.message : String(err);
+      const ok = Boolean(test.expectsError);
+      const note = test.expectsError
+        ? "Caught expected error"
+        : "Failed";
+      setCardStatuses((prev) => ({
+        ...prev,
+        [test.id]: { ok, ms, note },
+      }));
+      pushLog({
+        testId: test.id,
+        title: test.title,
+        category: test.category,
+        ok,
+        ms,
+        output: test.expectsError
+          ? { expectedError: message }
+          : { error: message },
+      });
+    } finally {
+      setRunningId(null);
+      await refreshOverview();
     }
   }
 
-  async function handleToggleActive(user: any) {
-    await runAction(`Update User #${user.id} active`, async () => {
-      if (mode === "bridge") {
-        return await UserModel.update({
-          where: { id: user.id },
-          data: { active: !user.active },
-        });
-      }
-      const r = await fetch(`/api/server/users/${user.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ active: !user.active }),
+  async function handleSeed() {
+    setBusyGlobal(true);
+    const t0 = performance.now();
+    try {
+      const res = await seedSampleDataset();
+      const ms = Math.round(performance.now() - t0);
+      pushLog({
+        testId: "seed",
+        title: "Seed Sample Dataset",
+        category: "Setup",
+        ok: true,
+        ms,
+        output: res,
       });
-      const j = await r.json();
-      if (!r.ok || !j.ok) throw new Error(j.error);
-      return j;
-    });
-    await refreshAll();
-  }
-
-  async function handleCycleRole(user: any) {
-    const nextRole = ROLES[(ROLES.indexOf(user.role) + 1) % ROLES.length];
-    await runAction(`Update User #${user.id} role -> ${nextRole}`, async () => {
-      if (mode === "bridge") {
-        return await UserModel.update({
-          where: { id: user.id },
-          data: { role: nextRole },
-        });
-      }
-      const r = await fetch(`/api/server/users/${user.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role: nextRole }),
+    } catch (err) {
+      const ms = Math.round(performance.now() - t0);
+      pushLog({
+        testId: "seed",
+        title: "Seed Sample Dataset",
+        category: "Setup",
+        ok: false,
+        ms,
+        output: { error: err instanceof Error ? err.message : String(err) },
       });
-      const j = await r.json();
-      if (!r.ok || !j.ok) throw new Error(j.error);
-      return j;
-    });
-    await refreshAll();
-  }
-
-  async function handleDeleteUser(id: number) {
-    await runAction(`Delete User #${id}`, async () => {
-      if (mode === "bridge") {
-        return await UserModel.delete({ where: { id } });
-      }
-      const r = await fetch(`/api/server/users/${id}`, { method: "DELETE" });
-      const j = await r.json();
-      if (!r.ok || !j.ok) throw new Error(j.error);
-      return j;
-    });
-    await refreshAll();
-  }
-
-  async function handleCreatePost(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await runAction("Create Post", async () => {
-      const tags = pTags
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const payload: any = {
-        title: pTitle,
-        body: pBody || null,
-        status: pStatus,
-        views: Number(pViews || 0),
-        rating: pRating ? Number(pRating) : null,
-        tags,
-        author: Number(pAuthor),
-      };
-      if (mode === "bridge") {
-        if (pCover) payload.cover = pCover;
-        return await PostModel.create({
-          data: payload,
-          select: {
-            id: true,
-            title: true,
-            status: true,
-            views: true,
-            rating: true,
-            tags: true,
-            cover: true,
-            author: { id: true, name: true },
-          },
-        });
-      }
-      const r = await fetch("/api/server/posts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const j = await r.json();
-      if (!r.ok || !j.ok) throw new Error(j.error);
-      return j;
-    });
-    if (res) {
-      setPTitle("");
-      setPBody("");
-      setPCover(null);
-      await refreshAll();
+    } finally {
+      setBusyGlobal(false);
+      await refreshOverview();
     }
   }
 
-  async function handleAddViews(post: any) {
-    await runAction(`Post #${post.id} views +10`, async () => {
-      const views = Number(post.views ?? 0) + 10;
-      if (mode === "bridge") {
-        return await PostModel.update({
-          where: { id: post.id },
-          data: { views },
-        });
-      }
-      const r = await fetch(`/api/server/posts/${post.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ views }),
+  async function handleClear() {
+    setBusyGlobal(true);
+    const t0 = performance.now();
+    try {
+      const res = await clearPlaygroundData();
+      const ms = Math.round(performance.now() - t0);
+      setCardStatuses({});
+      pushLog({
+        testId: "clear",
+        title: "Clear Playground Data",
+        category: "Setup",
+        ok: true,
+        ms,
+        output: res,
       });
-      const j = await r.json();
-      if (!r.ok || !j.ok) throw new Error(j.error);
-      return j;
-    });
-    await refreshAll();
+    } catch (err) {
+      const ms = Math.round(performance.now() - t0);
+      pushLog({
+        testId: "clear",
+        title: "Clear Playground Data",
+        category: "Setup",
+        ok: false,
+        ms,
+        output: { error: err instanceof Error ? err.message : String(err) },
+      });
+    } finally {
+      setBusyGlobal(false);
+      await refreshOverview();
+    }
   }
 
-  async function handleDeletePost(id: number) {
-    await runAction(`Delete Post #${id}`, async () => {
-      if (mode === "bridge") {
-        return await PostModel.delete({ where: { id } });
+  const visibleTests = useMemo(() => {
+    const q = filterText.trim().toLowerCase();
+    return FEATURE_TESTS.filter((test) => {
+      if (activeCategory !== "All" && test.category !== activeCategory) {
+        return false;
       }
-      const r = await fetch(`/api/server/posts/${id}`, { method: "DELETE" });
-      const j = await r.json();
-      if (!r.ok || !j.ok) throw new Error(j.error);
-      return j;
+      if (!q) return true;
+      return (
+        test.title.toLowerCase().includes(q) ||
+        test.description.toLowerCase().includes(q) ||
+        test.code.toLowerCase().includes(q)
+      );
     });
-    await refreshAll();
-  }
+  }, [activeCategory, filterText]);
 
-  async function handleCreateMeta(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await runAction(
-      "Create UserMeta (Bridge)",
-      async () => {
-        return await UserMetaModel.create({
-          data: { key: mKey, value: mVal, user: Number(mUser) },
-        });
-      },
-      "CLIENT BRIDGE",
-    );
-    if (res) {
-      await refreshAll();
-    }
-  }
-
-  async function handleDeleteMeta(id: number) {
-    await runAction(
-      `Delete Meta #${id} (Bridge)`,
-      async () => {
-        return await UserMetaModel.delete({ where: { id } });
-      },
-      "CLIENT BRIDGE",
-    );
-    await refreshAll();
-  }
-
-  async function handleUploadStandalone() {
-    if (!testFile) return;
-    const id = await runAction(
-      `db.uploadFile("${testFile.name}")`,
-      async () => await db.uploadFile(testFile),
-      "CLIENT BRIDGE",
-    );
-    if (id) {
-      setLastFileId(id);
-      await fetchUploads();
-    }
-  }
-
-  async function handleDeleteStandalone() {
-    if (!lastFileId) return;
-    await runAction(
-      `db.deleteFile("${lastFileId}")`,
-      async () => {
-        await db.deleteFile(lastFileId);
-        return { deleted: lastFileId };
-      },
-      "CLIENT BRIDGE",
-    );
-    setLastFileId("");
-    await fetchUploads();
-  }
-
-  async function handleTxTest(txMode: "rollback" | "commit") {
-    await runAction(
-      `POST /api/server/tx-test (${txMode})`,
-      async () => {
-        const r = await fetch("/api/server/tx-test", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mode: txMode }),
-        });
-        const j = await r.json();
-        if (!r.ok || !j.ok) throw new Error(j.error);
-        return j;
-      },
-      "SERVER ROUTE",
-    );
-    await refreshAll();
-  }
-
-  async function handleRunSql() {
-    await runAction(
-      "POST /api/server/query",
-      async () => {
-        const r = await fetch("/api/server/query", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sql: sqlText }),
-        });
-        const j = await r.json();
-        if (!r.ok || !j.ok) throw new Error(j.error);
-        return j.result;
-      },
-      "SERVER ROUTE",
-    );
-  }
+  const statusSummary = useMemo(() => {
+    const vals = Object.values(cardStatuses);
+    return {
+      passed: vals.filter((v) => v.ok).length,
+      failed: vals.filter((v) => !v.ok).length,
+    };
+  }, [cardStatuses]);
 
   return (
     <div>
       <header className="header">
         <div className="title">
-          <h1>Xansql Main DB Visual Tester</h1>
+          <h1>Xansql Interactive Feature Playground</h1>
           <p>
-            Active Execution Mode:{" "}
-            <strong>
-              {mode === "bridge"
-                ? "Client Bridge -> /xansql (httpseal encrypted browser ORM)"
-                : "Server API -> /api/server/* (Express server-side ORM)"}
-            </strong>
+            Test every ORM feature individually over the encrypted{" "}
+            <code>httpseal</code> RPC bridge and Express server routes.
           </p>
         </div>
 
         <div className="mode-switch">
           <button
-            className={`btn ${mode === "bridge" ? "btn-primary" : ""}`}
-            onClick={() => {
-              setMode("bridge");
-              refreshAll("bridge");
-            }}
+            className="btn btn-green"
+            disabled={busyGlobal || Boolean(runningId)}
+            onClick={handleSeed}
           >
-            Client Bridge Mode
+            Seed Sample Data
           </button>
           <button
-            className={`btn ${mode === "server" ? "btn-primary" : ""}`}
-            onClick={() => {
-              setMode("server");
-              refreshAll("server");
-            }}
+            className="btn btn-red"
+            disabled={busyGlobal || Boolean(runningId)}
+            onClick={handleClear}
           >
-            Server API Mode
+            Clear Data
           </button>
           <button
             className="btn"
-            disabled={loading}
-            onClick={() => refreshAll()}
+            disabled={busyGlobal}
+            onClick={refreshOverview}
           >
-            {loading ? "Loading..." : "Refresh All"}
+            Refresh Counts
           </button>
         </div>
       </header>
@@ -568,690 +302,223 @@ const page = () => {
       <section className="stats">
         <div className="stat">
           <div className="stat-label">Users</div>
-          <div className="stat-val">{users.length}</div>
+          <div className="stat-val">{counts.users}</div>
         </div>
         <div className="stat">
           <div className="stat-label">Posts</div>
-          <div className="stat-val">{posts.length}</div>
+          <div className="stat-val">{counts.posts}</div>
         </div>
         <div className="stat">
           <div className="stat-label">User Metas</div>
-          <div className="stat-val">{metas.length}</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">Sum Views</div>
-          <div className="stat-val">{aggregates?.sum_views ?? 0}</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">Avg Rating</div>
-          <div className="stat-val">
-            {aggregates?.avg_rating
-              ? Number(aggregates.avg_rating).toFixed(2)
-              : "-"}
-          </div>
+          <div className="stat-val">{counts.metas}</div>
         </div>
         <div className="stat">
           <div className="stat-label">Disk Uploads</div>
-          <div className="stat-val">{uploads.length}</div>
+          <div className="stat-val">{counts.uploads}</div>
+        </div>
+        <div className="stat">
+          <div className="stat-label">Passed Checks</div>
+          <div className="stat-val" style={{ color: "var(--green)" }}>
+            {statusSummary.passed}
+          </div>
+        </div>
+        <div className="stat">
+          <div className="stat-label">Failed Checks</div>
+          <div className="stat-val" style={{ color: "var(--red)" }}>
+            {statusSummary.failed}
+          </div>
         </div>
       </section>
 
-      <div className="grid-2">
-        <section className="card">
-          <h2>
-            <span>Users + Relations (Creator, Metas, Posts)</span>
-            <span className="badge badge-cyan">
-              {mode === "bridge" ? "Bridge" : "Server"}
-            </span>
-          </h2>
-
-          <form onSubmit={handleCreateUser}>
-            <div className="form-grid">
-              <div className="field">
-                <label>Name</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Nadia Khan"
-                  value={uName}
-                  onChange={(e) => setUName(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label>Email (unique)</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="nadia@xansql.dev"
-                  value={uEmail}
-                  onChange={(e) => setUEmail(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label>Role</label>
-                <select
-                  value={uRole}
-                  onChange={(e) => setURole(e.target.value as any)}
-                >
-                  {ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label>Age</label>
-                <input
-                  type="number"
-                  value={uAge}
-                  onChange={(e) => setUAge(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label>Creator (Self FK)</label>
-                <select
-                  value={uCreator}
-                  onChange={(e) => setUCreator(e.target.value)}
-                >
-                  <option value="">None (null)</option>
-                  {users.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      #{u.id} {u.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label>Nested Meta Key / Value</label>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <input
-                    type="text"
-                    placeholder="key"
-                    value={uMetaKey}
-                    onChange={(e) => setUMetaKey(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    placeholder="value"
-                    value={uMetaVal}
-                    onChange={(e) => setUMetaVal(e.target.value)}
-                  />
-                </div>
-              </div>
-              {mode === "bridge" && (
-                <div className="field">
-                  <label>Avatar (XQL.photo)</label>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => setUAvatar(e.target.files?.[0] ?? null)}
-                  />
-                </div>
-              )}
-              <div className="field" style={{ justifyContent: "flex-end" }}>
-                <label
-                  style={{ display: "flex", alignItems: "center", gap: 6 }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={uActive}
-                    onChange={(e) => setUActive(e.target.checked)}
-                  />
-                  Active
-                </label>
-              </div>
-            </div>
-
-            <div className="row-actions">
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={loading}
-              >
-                Create User
-              </button>
-              <button
-                type="button"
-                className="btn btn-amber btn-sm"
-                onClick={() =>
-                  runAction(
-                    "Validation Test: Invalid Email",
-                    () =>
-                      UserModel.create({
-                        data: { name: "Bad", email: "not-an-email" },
-                      }),
-                    "CLIENT BRIDGE",
-                  )
-                }
-              >
-                Test Invalid Email
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() =>
-                  runAction(
-                    "Paginate Users (page 1, perpage 2)",
-                    () =>
-                      UserModel.paginate({
-                        page: 1,
-                        perpage: 2,
-                        order: { id: "asc" },
-                      }),
-                    "CLIENT BRIDGE",
-                  )
-                }
-              >
-                Test Paginate
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() =>
-                  runAction(
-                    "OR + Exists Check",
-                    async () => ({
-                      hasAdmin: await UserModel.exists({ role: "admin" }),
-                      matched: await UserModel.find({
-                        where: { OR: [{ role: "admin" }, { active: false }] },
-                        select: {
-                          id: true,
-                          name: true,
-                          role: true,
-                          active: true,
-                        },
-                      }),
-                    }),
-                    "CLIENT BRIDGE",
-                  )
-                }
-              >
-                Test OR &amp; Exists
-              </button>
-            </div>
-          </form>
-
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>User</th>
-                  <th>Role / Active</th>
-                  <th>Relations</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td>
-                      <strong>
-                        #{u.id} {u.name}
-                      </strong>
-                      <div className="muted">{u.email}</div>
-                      {u.age !== null && (
-                        <span className="badge">age {u.age}</span>
-                      )}
-                      {u.avatar && (
-                        <span className="badge badge-cyan">
-                          avatar:{u.avatar.slice(0, 8)}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <span className="badge">{u.role}</span>
-                      <span
-                        className={`badge ${u.active ? "badge-green" : "badge-red"}`}
-                      >
-                        {u.active ? "active" : "inactive"}
-                      </span>
-                    </td>
-                    <td>
-                      {u.creator && (
-                        <div className="muted">creator: {u.creator.name}</div>
-                      )}
-                      <div className="muted">
-                        created: {u.creators?.length ?? 0} | posts:{" "}
-                        {u.posts?.length ?? 0}
-                      </div>
-                      {(u.metas ?? []).map((m: any) => (
-                        <span key={m.id} className="badge">
-                          {m.key}={m.value}
-                        </span>
-                      ))}
-                    </td>
-                    <td>
-                      <div
-                        style={{ display: "flex", gap: 4, flexWrap: "wrap" }}
-                      >
-                        <button
-                          className="btn btn-sm"
-                          onClick={() => handleToggleActive(u)}
-                        >
-                          Toggle
-                        </button>
-                        <button
-                          className="btn btn-sm"
-                          onClick={() => handleCycleRole(u)}
-                        >
-                          Role
-                        </button>
-                        <button
-                          className="btn btn-red btn-sm"
-                          onClick={() => handleDeleteUser(u.id)}
-                        >
-                          Del
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {users.length === 0 && (
-                  <tr>
-                    <td colSpan={4} className="muted">
-                      No users found.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section className="card">
-          <h2>
-            <span>Posts (Arrays, Float, Enums, File, Filters)</span>
-            <span className="badge badge-cyan">
-              {mode === "bridge" ? "Bridge" : "Server"}
-            </span>
-          </h2>
-
-          <form onSubmit={handleCreatePost}>
-            <div className="form-grid">
-              <div className="field">
-                <label>Title</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="My Xansql Post"
-                  value={pTitle}
-                  onChange={(e) => setPTitle(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label>Author (FK)</label>
-                <select
-                  required
-                  value={pAuthor}
-                  onChange={(e) => setPAuthor(e.target.value)}
-                >
-                  {users.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      #{u.id} {u.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label>Status</label>
-                <select
-                  value={pStatus}
-                  onChange={(e) => setPStatus(e.target.value as any)}
-                >
-                  {STATUSES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label>Views</label>
-                <input
-                  type="number"
-                  value={pViews}
-                  onChange={(e) => setPViews(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label>Rating (float)</label>
-                <input
-                  type="text"
-                  value={pRating}
-                  onChange={(e) => setPRating(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label>Tags (comma separated)</label>
-                <input
-                  type="text"
-                  value={pTags}
-                  onChange={(e) => setPTags(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label>Body</label>
-                <input
-                  type="text"
-                  placeholder="Optional post content..."
-                  value={pBody}
-                  onChange={(e) => setPBody(e.target.value)}
-                />
-              </div>
-              {mode === "bridge" && (
-                <div className="field">
-                  <label>Cover (XQL.file)</label>
-                  <input
-                    type="file"
-                    onChange={(e) => setPCover(e.target.files?.[0] ?? null)}
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="row-actions">
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={loading || users.length === 0}
-              >
-                Create Post
-              </button>
-              <input
-                type="text"
-                style={{ width: 170 }}
-                placeholder="Filter title (contains)..."
-                value={searchTitle}
-                onChange={(e) => setSearchTitle(e.target.value)}
-              />
-              <select
-                style={{ width: 130 }}
-                value={filterStatus}
-                onChange={(e) => setFilterStatus(e.target.value)}
-              >
-                <option value="">All Status</option>
-                {STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => refreshAll("bridge")}
-              >
-                Apply Bridge Filter
-              </button>
-            </div>
-          </form>
-
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Post</th>
-                  <th>Metrics &amp; Tags</th>
-                  <th>Author</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {posts.map((p) => (
-                  <tr key={p.id}>
-                    <td>
-                      <strong>
-                        #{p.id} {p.title}
-                      </strong>
-                      {p.body && <div className="muted">{p.body}</div>}
-                      {p.cover && (
-                        <span className="badge badge-cyan">
-                          cover:{p.cover.slice(0, 8)}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <span className="badge">{p.status}</span>
-                      <span className="badge">{p.views} views</span>
-                      {p.rating !== null && (
-                        <span className="badge">★ {p.rating}</span>
-                      )}
-                      <div>
-                        {(Array.isArray(p.tags) ? p.tags : []).map(
-                          (t: string, idx: number) => (
-                            <span key={idx} className="badge badge-cyan">
-                              #{t}
-                            </span>
-                          ),
-                        )}
-                      </div>
-                    </td>
-                    <td>{p.author?.name ?? "-"}</td>
-                    <td>
-                      <div style={{ display: "flex", gap: 4 }}>
-                        <button
-                          className="btn btn-sm"
-                          onClick={() => handleAddViews(p)}
-                        >
-                          +10
-                        </button>
-                        <button
-                          className="btn btn-red btn-sm"
-                          onClick={() => handleDeletePost(p.id)}
-                        >
-                          Del
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {posts.length === 0 && (
-                  <tr>
-                    <td colSpan={4} className="muted">
-                      No posts match.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
-
-      <div className="grid-2">
-        <section className="card">
-          <h2>
-            <span>
-              Server Execution Routes, Transactions &amp; SQL Inspector
-            </span>
-            <span className="badge badge-green">Express Server</span>
-          </h2>
-
-          <div className="row-actions">
-            <button
-              className="btn btn-amber"
-              onClick={() => handleTxTest("rollback")}
-            >
-              Run Server Tx Rollback Test
-            </button>
-            <button
-              className="btn btn-green"
-              onClick={() => handleTxTest("commit")}
-            >
-              Run Server Tx Commit Test
-            </button>
-            <button
-              className="btn"
-              onClick={() =>
-                runAction(
-                  "GET /api/server/overview",
-                  async () => {
-                    const r = await fetch("/api/server/overview");
-                    return r.json();
-                  },
-                  "SERVER ROUTE",
-                )
-              }
-            >
-              Test /api/server/overview
-            </button>
-          </div>
-
-          <div className="field" style={{ marginBottom: 8 }}>
-            <label>Read-only SQL via /api/server/query</label>
-            <textarea
-              rows={2}
-              value={sqlText}
-              onChange={(e) => setSqlText(e.target.value)}
-            />
-          </div>
-
-          <div className="row-actions">
-            <button className="btn btn-primary btn-sm" onClick={handleRunSql}>
-              Execute SQL
-            </button>
-            <button
-              className="btn btn-sm"
-              onClick={() => setSqlText("SELECT * FROM _xansql_migrations;")}
-            >
-              Migrations
-            </button>
-            <button
-              className="btn btn-sm"
-              onClick={() => setSqlText('PRAGMA table_info("posts");')}
-            >
-              Posts Schema
-            </button>
-          </div>
-
-          <hr style={{ borderColor: "var(--border)", margin: "14px 0" }} />
-
-          <h2 style={{ marginBottom: 8 }}>
-            <span>Bridge File Upload &amp; User Metas</span>
-            <span className="badge badge-cyan">httpseal</span>
-          </h2>
-
-          <div className="row-actions">
-            <input
-              type="file"
-              onChange={(e) => setTestFile(e.target.files?.[0] ?? null)}
-            />
-            <button
-              className="btn btn-sm btn-primary"
-              disabled={!testFile}
-              onClick={handleUploadStandalone}
-            >
-              db.uploadFile()
-            </button>
-            <button
-              className="btn btn-sm btn-red"
-              disabled={!lastFileId}
-              onClick={handleDeleteStandalone}
-            >
-              db.deleteFile({lastFileId ? lastFileId.slice(0, 8) : ""})
-            </button>
-          </div>
-
-          <form onSubmit={handleCreateMeta} className="row-actions">
-            <select
-              style={{ width: 150 }}
-              value={mUser}
-              onChange={(e) => setMUser(e.target.value)}
-            >
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  #{u.id} {u.name}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              style={{ width: 110 }}
-              placeholder="key"
-              value={mKey}
-              onChange={(e) => setMKey(e.target.value)}
-            />
-            <input
-              type="text"
-              style={{ width: 130 }}
-              placeholder="value"
-              value={mVal}
-              onChange={(e) => setMVal(e.target.value)}
-            />
-            <button
-              type="submit"
-              className="btn btn-sm"
-              disabled={users.length === 0}
-            >
-              Add Meta
-            </button>
-          </form>
-
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {metas.map((m) => (
-              <span key={m.id} className="badge">
-                {m.user?.name}: {m.key}={m.value}{" "}
-                <button
-                  type="button"
-                  onClick={() => handleDeleteMeta(m.id)}
-                  style={{
-                    background: "none",
-                    border: "none",
-                    color: "#fca5a5",
-                    cursor: "pointer",
-                    padding: "0 2px",
-                  }}
-                >
-                  ×
-                </button>
-              </span>
+      <section className="toolbar">
+        <div className="field">
+          <label>Target User (findById / update)</label>
+          <select
+            value={sampleUserId}
+            onChange={(e) => setSampleUserId(e.target.value)}
+          >
+            <option value="">Auto-pick / create</option>
+            {users.map((u) => (
+              <option key={u.id} value={u.id}>
+                #{u.id} {u.name} ({u.role})
+              </option>
             ))}
-          </div>
-        </section>
+          </select>
+        </div>
 
-        <section className="card">
-          <h2>
-            <span>Live Execution Log</span>
-            <button className="btn btn-sm" onClick={() => setLogs([])}>
+        <div className="field">
+          <label>Where Search Term (contains)</label>
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="50%"
+          />
+        </div>
+
+        <div className="field">
+          <label>Paginate (page / perpage)</label>
+          <div style={{ display: "flex", gap: 6 }}>
+            <input
+              type="number"
+              min={1}
+              value={pageNumber}
+              onChange={(e) => setPageNumber(e.target.value)}
+            />
+            <input
+              type="number"
+              min={1}
+              value={perPage}
+              onChange={(e) => setPerPage(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="field">
+          <label>
+            Test File{" "}
+            {uploadedFileId ? `(id: ${uploadedFileId.slice(0, 8)}...)` : ""}
+          </label>
+          <input
+            type="file"
+            onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+          />
+        </div>
+
+        <div className="field">
+          <label>Server SQL Inspector Query</label>
+          <input
+            type="text"
+            value={sqlText}
+            onChange={(e) => setSqlText(e.target.value)}
+          />
+        </div>
+
+        <div className="field">
+          <label>Filter Playground Cards</label>
+          <input
+            type="text"
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+            placeholder="Search features..."
+          />
+        </div>
+      </section>
+
+      <nav className="tabs">
+        <button
+          className={`tab ${activeCategory === "All" ? "tab-active" : ""}`}
+          onClick={() => setActiveCategory("All")}
+        >
+          All ({FEATURE_TESTS.length})
+        </button>
+        {CATEGORIES.map((cat) => {
+          const count = FEATURE_TESTS.filter((t) => t.category === cat).length;
+          return (
+            <button
+              key={cat}
+              className={`tab ${activeCategory === cat ? "tab-active" : ""}`}
+              onClick={() => setActiveCategory(cat)}
+            >
+              {cat} ({count})
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="playground-layout">
+        <div className="feature-grid">
+          {visibleTests.map((test) => {
+            const st = cardStatuses[test.id];
+            const isRunning = runningId === test.id;
+            return (
+              <article key={test.id} className="card feature-card">
+                <div className="feature-head">
+                  <div>
+                    <span className="badge badge-cyan">{test.category}</span>
+                    {test.expectsError && (
+                      <span className="badge badge-amber">Expects Error</span>
+                    )}
+                  </div>
+                  {st && (
+                    <span
+                      className={`badge ${st.ok ? "badge-green" : "badge-red"}`}
+                    >
+                      {st.ok ? "PASS" : "FAIL"} • {st.ms}ms
+                    </span>
+                  )}
+                </div>
+
+                <h3>{test.title}</h3>
+                <p className="feature-desc">{test.description}</p>
+                <pre className="code-box">{test.code}</pre>
+
+                <div className="feature-footer">
+                  <span className="muted">
+                    {st ? st.note : "Ready to run"}
+                  </span>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={busyGlobal || Boolean(runningId)}
+                    onClick={() => runSingleTest(test)}
+                  >
+                    {isRunning ? "Running..." : "Run Feature"}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+          {visibleTests.length === 0 && (
+            <div className="card muted">
+              No feature tests match "{filterText}".
+            </div>
+          )}
+        </div>
+
+        <aside className="card inspector">
+          <div className="feature-head">
+            <h2 style={{ margin: 0, fontSize: 16 }}>Live Result Inspector</h2>
+            <button
+              className="btn btn-sm"
+              disabled={logs.length === 0}
+              onClick={() => setLogs([])}
+            >
               Clear Logs
             </button>
-          </h2>
+          </div>
+          <p className="muted" style={{ margin: "6px 0 0" }}>
+            Click <strong>Run Feature</strong> on any card to inspect its live
+            output and execution time.
+          </p>
+
           <div className="log-list">
             {logs.map((entry) => (
               <div key={entry.id} className="log-item">
                 <div className="log-head">
                   <div>
                     <span
-                      className={`badge ${
-                        entry.mode === "CLIENT BRIDGE"
-                          ? "badge-cyan"
-                          : "badge-green"
-                      }`}
-                    >
-                      {entry.mode}
-                    </span>
-                    <strong>{entry.action}</strong>
-                  </div>
-                  <div>
-                    <span
                       className={`badge ${entry.ok ? "badge-green" : "badge-red"}`}
                     >
                       {entry.ok ? "OK" : "ERR"}
                     </span>
-                    <span className="muted">
-                      {entry.ms}ms • {entry.time}
-                    </span>
+                    <strong>{entry.title}</strong>
                   </div>
+                  <span className="muted">
+                    {entry.ms}ms • {entry.time}
+                  </span>
                 </div>
-                <pre>{JSON.stringify(entry.payload, null, 2)}</pre>
+                <pre>{JSON.stringify(entry.output, null, 2)}</pre>
               </div>
             ))}
             {logs.length === 0 && (
-              <div className="muted">No actions recorded yet.</div>
+              <div className="muted" style={{ paddingTop: 8 }}>
+                No features executed yet. Try clicking{" "}
+                <strong>Seed Sample Data</strong> first, then run any feature
+                card.
+              </div>
             )}
           </div>
-        </section>
+        </aside>
       </div>
     </div>
   );

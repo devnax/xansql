@@ -1,32 +1,32 @@
-import type { RelationConstructor } from "../types";
-import XQLArray from "./XQLArray";
-import XQLBinary from "./XQLBinary";
-import XQLBoolean from "./XQLBoolean";
-import XQLDate from "./XQLDate";
-import XQLEnum from "./XQLEnum";
-import XQLField from "./XQLField";
-import XQLFile from "./XQLFile";
-import XQLID from "./XQLID";
-import XQLJson from "./XQLJson";
-import XQLMany from "./XQLMany";
-import XQLNumber from "./XQLNumber";
-import XQLObject from "./XQLObject";
-import type { XQLObjectShape } from "./XQLObject";
-import XQLOne from "./XQLOne";
-import XQLRecord from "./XQLRecord";
-import XQLString from "./XQLString";
-import XQLTuple from "./XQLTuple";
-import XQLUnion from "./XQLUnion";
-import XQLEmail from "./additional/XQLEmail";
-import XQLIP from "./additional/XQLIP";
-import XQLName from "./additional/XQLName";
-import XQLPassword from "./additional/XQLPassword";
-import XQLPhone from "./additional/XQLPhone";
-import XQLPhoto from "./additional/XQLPhoto";
-import XQLSlug from "./additional/XQLSlug";
-import XQLUrl from "./additional/XQLUrl";
-import XQLUsername from "./additional/XQLUsername";
-import XQLUuid from "./additional/XQLUuid";
+import type { RelationConstructor } from "../types.js";
+import XQLArray from "./XQLArray.js";
+import XQLBinary from "./XQLBinary.js";
+import XQLBoolean from "./XQLBoolean.js";
+import XQLDate from "./XQLDate.js";
+import XQLEnum from "./XQLEnum.js";
+import XQLField from "./XQLField.js";
+import XQLFile from "./XQLFile.js";
+import XQLID from "./XQLID.js";
+import XQLJson from "./XQLJson.js";
+import XQLMany from "./XQLMany.js";
+import XQLNumber from "./XQLNumber.js";
+import XQLObject from "./XQLObject.js";
+import type { XQLObjectShape } from "./XQLObject.js";
+import XQLOne from "./XQLOne.js";
+import XQLRecord from "./XQLRecord.js";
+import XQLString from "./XQLString.js";
+import XQLTuple from "./XQLTuple.js";
+import XQLUnion from "./XQLUnion.js";
+import XQLEmail from "./additional/XQLEmail.js";
+import XQLIP from "./additional/XQLIP.js";
+import XQLName from "./additional/XQLName.js";
+import XQLPassword from "./additional/XQLPassword.js";
+import XQLPhone from "./additional/XQLPhone.js";
+import XQLPhoto from "./additional/XQLPhoto.js";
+import XQLSlug from "./additional/XQLSlug.js";
+import XQLUrl from "./additional/XQLUrl.js";
+import XQLUsername from "./additional/XQLUsername.js";
+import XQLUuid from "./additional/XQLUuid.js";
 
 class XQL {
   static id() {
@@ -231,8 +231,8 @@ export {
   XQLUsername,
   XQLUuid,
 };
-export type { NullableField, XQLFieldKind, XQLFieldMeta } from "./XQLField";
-export type { ReferentialAction } from "./XQLOne";
-export type { InferObjectShape, XQLObjectShape } from "./XQLObject";
-export type { InferTupleItems } from "./XQLTuple";
+export type { NullableField, XQLFieldKind, XQLFieldMeta } from "./XQLField.js";
+export type { ReferentialAction } from "./XQLOne.js";
+export type { InferObjectShape, XQLObjectShape } from "./XQLObject.js";
+export type { InferTupleItems } from "./XQLTuple.js";
 export default XQL;

@@ -2,8 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createJiti, type Jiti } from "jiti";
-import type Xansql from "../Xansql";
-import { XANSQL_INSTANCE } from "../Xansql";
+import type Xansql from "../Xansql.js";
+import { XANSQL_INSTANCE } from "../Xansql.js";
+import { formatDisplayPath } from "./utils/fs.js";
 
 const TS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"];
 const JS_EXTENSIONS = [".js", ".mjs", ".cjs"];
@@ -104,7 +105,7 @@ export async function loadDatabase(
   const entryFile = findEntryFile(dir, "index");
   if (!entryFile) {
     throw new Error(
-      `Missing index.ts (or index.js) in "${dir}". Export default your Xansql instance there.`,
+      `Missing index.ts (or index.js) in "${formatDisplayPath(dir)}". Export default your Xansql instance there.`,
     );
   }
 
@@ -113,7 +114,7 @@ export async function loadDatabase(
 
   if (!isXansqlInstance(db)) {
     throw new Error(
-      `"${entryFile}" must \`export default\` a Xansql instance.`,
+      `"${formatDisplayPath(entryFile)}" must \`export default\` a Xansql instance.`,
     );
   }
 

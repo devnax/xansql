@@ -1,4 +1,4 @@
-import XQLString from "../XQLString";
+import XQLString from "../XQLString.js";
 
 const STRONG_PASSWORD_REGEX =
   /^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[!@#$%^&*(),.?":{}|<>]).+$/;

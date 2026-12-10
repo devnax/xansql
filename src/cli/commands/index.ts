@@ -1,8 +1,8 @@
-export { runInit } from "./init";
-export { runList } from "./list";
-export { runMakeModel } from "./makeModel";
-export { runMigrate } from "./migrate";
-export { runPush } from "./push";
-export { runQuery } from "./query";
-export { runSeed } from "./seed";
-export { runStatus } from "./status";
+export { runInit } from "./init.js";
+export { runList } from "./list.js";
+export { runMakeModel } from "./makeModel.js";
+export { runMigrate } from "./migrate.js";
+export { runPush } from "./push.js";
+export { runQuery } from "./query.js";
+export { runSeed } from "./seed.js";
+export { runStatus } from "./status.js";

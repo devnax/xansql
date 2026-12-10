@@ -1,20 +1,20 @@
-import type { DialectEngine } from "../../dialect/types";
-import type Model from "../Model";
-import type XQLField from "../fields/XQLField";
-import type XQLMany from "../fields/XQLMany";
-import type XQLOne from "../fields/XQLOne";
-import { findPrimaryKeyColumn, resolveRelationModel } from "../registry";
-import type { WhereArgs, WhereSubCondition } from "../types";
+import type { DialectEngine } from "../../dialect/types.js";
+import type Model from "../Model.js";
+import type XQLField from "../fields/XQLField.js";
+import type XQLMany from "../fields/XQLMany.js";
+import type XQLOne from "../fields/XQLOne.js";
+import { findPrimaryKeyColumn, resolveRelationModel } from "../registry.js";
+import type { WhereArgs, WhereSubCondition } from "../types.js";
 import {
   AliasAllocator,
+  SqlParamBag,
   assertColumnExists,
-  escapeStringLiteral,
-  formatSqlValue,
   isManyField,
   isOneField,
   isPlainObject,
+  normalizeSqlParamValue,
   quoteIdent,
-} from "./sqlUtils";
+} from "./sqlUtils.js";
 
 const SUB_CONDITION_KEYS = new Set([
   "is",
@@ -32,8 +32,17 @@ const SUB_CONDITION_KEYS = new Set([
   "mode",
 ]);
 
+function escapeLikePattern(value: string): string {
+  return value.replace(/[!%_]/g, "!$&");
+}
+
 class WhereBuilder {
   readonly parts: string[];
+  readonly paramBag: SqlParamBag;
+
+  get params(): unknown[] {
+    return this.paramBag.values;
+  }
 
   get sql(): string {
     return this.parts.length ? `WHERE ${this.parts.join(" AND ")}` : "";
@@ -45,8 +54,24 @@ class WhereBuilder {
     private engine: DialectEngine,
     private alias: string,
     private allocator: AliasAllocator,
+    paramBag?: SqlParamBag,
   ) {
+    this.paramBag = paramBag ?? new SqlParamBag(engine);
     this.parts = this.buildWhere(args);
+  }
+
+  private addParam(
+    field: XQLField<any>,
+    column: string,
+    value: unknown,
+  ): string {
+    const normalized = normalizeSqlParamValue(
+      field,
+      value,
+      this.engine,
+      column,
+    );
+    return this.paramBag.add(normalized);
   }
 
   private buildWhere(args: WhereArgs<any>): string[] {
@@ -148,7 +173,7 @@ class WhereBuilder {
       return orParts.length > 1 ? `(${orParts.join(" OR ")})` : orParts[0];
     }
 
-    if (isPlainObject(val) && !(val instanceof Date)) {
+    if (isPlainObject(val)) {
       const cond = this.buildSubConditions(
         column,
         field,
@@ -162,7 +187,7 @@ class WhereBuilder {
       return `${colRef} IS NULL`;
     }
 
-    return `${colRef} = ${formatSqlValue(field, val, this.engine, column)}`;
+    return `${colRef} = ${this.addParam(field, column, val)}`;
   }
 
   private buildManyRelation(field: XQLMany<any>, val: unknown): string | null {
@@ -189,7 +214,7 @@ class WhereBuilder {
       return `${colRef} IS NULL`;
     }
     if (typeof val === "number") {
-      return `${colRef} = ${formatSqlValue(field, val, this.engine, column)}`;
+      return `${colRef} = ${this.addParam(field, column, val)}`;
     }
 
     if (Array.isArray(val)) {
@@ -266,6 +291,7 @@ class WhereBuilder {
       this.engine,
       ralias,
       this.allocator,
+      this.paramBag,
     );
     const extraSql = nested.parts.length
       ? ` AND ${nested.parts.join(" AND ")}`
@@ -291,7 +317,7 @@ class WhereBuilder {
           parts.push(
             val === null
               ? `${colRef} IS NULL`
-              : `${colRef} = ${formatSqlValue(field, val, this.engine, column)}`,
+              : `${colRef} = ${this.addParam(field, column, val)}`,
           );
           break;
 
@@ -308,7 +334,7 @@ class WhereBuilder {
               .filter(Boolean)
               .map((s) => `(${s})`);
             if (inner.length) parts.push(`NOT (${inner.join(" OR ")})`);
-          } else if (isPlainObject(val) && !(val instanceof Date)) {
+          } else if (isPlainObject(val)) {
             const inner = this.buildSubConditions(
               column,
               field,
@@ -318,40 +344,30 @@ class WhereBuilder {
           } else if (val === null) {
             parts.push(`${colRef} IS NOT NULL`);
           } else {
-            parts.push(
-              `${colRef} != ${formatSqlValue(field, val, this.engine, column)}`,
-            );
+            parts.push(`${colRef} != ${this.addParam(field, column, val)}`);
           }
           break;
 
         case "lt":
-          parts.push(
-            `${colRef} < ${formatSqlValue(field, val, this.engine, column)}`,
-          );
+          parts.push(`${colRef} < ${this.addParam(field, column, val)}`);
           break;
 
         case "lte":
-          parts.push(
-            `${colRef} <= ${formatSqlValue(field, val, this.engine, column)}`,
-          );
+          parts.push(`${colRef} <= ${this.addParam(field, column, val)}`);
           break;
 
         case "gt":
-          parts.push(
-            `${colRef} > ${formatSqlValue(field, val, this.engine, column)}`,
-          );
+          parts.push(`${colRef} > ${this.addParam(field, column, val)}`);
           break;
 
         case "gte":
-          parts.push(
-            `${colRef} >= ${formatSqlValue(field, val, this.engine, column)}`,
-          );
+          parts.push(`${colRef} >= ${this.addParam(field, column, val)}`);
           break;
 
         case "in":
           if (Array.isArray(val) && val.length > 0) {
             const items = val
-              .map((v) => formatSqlValue(field, v, this.engine, column))
+              .map((v) => this.addParam(field, column, v))
               .join(", ");
             parts.push(`${colRef} IN (${items})`);
           } else if (Array.isArray(val) && val.length === 0) {
@@ -362,7 +378,7 @@ class WhereBuilder {
         case "notIn":
           if (Array.isArray(val) && val.length > 0) {
             const items = val
-              .map((v) => formatSqlValue(field, v, this.engine, column))
+              .map((v) => this.addParam(field, column, v))
               .join(", ");
             parts.push(`${colRef} NOT IN (${items})`);
           }
@@ -370,22 +386,28 @@ class WhereBuilder {
 
         case "between":
           if (Array.isArray(val) && val.length === 2) {
-            const low = formatSqlValue(field, val[0], this.engine, column);
-            const high = formatSqlValue(field, val[1], this.engine, column);
+            const low = this.addParam(field, column, val[0]);
+            const high = this.addParam(field, column, val[1]);
             parts.push(`${colRef} BETWEEN ${low} AND ${high}`);
           }
           break;
 
         case "contains":
-          parts.push(this.buildLike(colRef, `%${String(val)}%`, mode));
+          parts.push(
+            this.buildLike(colRef, `%${escapeLikePattern(String(val))}%`, mode),
+          );
           break;
 
         case "startsWith":
-          parts.push(this.buildLike(colRef, `${String(val)}%`, mode));
+          parts.push(
+            this.buildLike(colRef, `${escapeLikePattern(String(val))}%`, mode),
+          );
           break;
 
         case "endsWith":
-          parts.push(this.buildLike(colRef, `%${String(val)}`, mode));
+          parts.push(
+            this.buildLike(colRef, `%${escapeLikePattern(String(val))}`, mode),
+          );
           break;
 
         default:
@@ -403,14 +425,14 @@ class WhereBuilder {
     pattern: string,
     mode?: "default" | "insensitive",
   ): string {
-    const literal = escapeStringLiteral(pattern);
+    const placeholder = this.paramBag.add(pattern);
     if (mode === "insensitive") {
       if (this.engine === "postgres") {
-        return `${colRef} ILIKE ${literal}`;
+        return `${colRef} ILIKE ${placeholder} ESCAPE '!'`;
       }
-      return `LOWER(${colRef}) LIKE LOWER(${literal})`;
+      return `LOWER(${colRef}) LIKE LOWER(${placeholder}) ESCAPE '!'`;
     }
-    return `${colRef} LIKE ${literal}`;
+    return `${colRef} LIKE ${placeholder} ESCAPE '!'`;
   }
 }
 

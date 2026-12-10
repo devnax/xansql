@@ -1,4 +1,4 @@
-import XQLField, { SUBSCRIBE } from "./XQLField";
+import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 export type InferTupleItems<T extends readonly XQLField<any>[]> = {
   -readonly [K in keyof T]: T[K] extends XQLField<any>

@@ -1,16 +1,18 @@
-import type Model from "../Model";
-import { findPrimaryKeyColumn, getModelDb } from "../registry";
-import type { DeleteArgs, SelectArgs } from "../types";
-import FindExecutor from "./FindExecutor";
-import UpdateExecutor from "./UpdateExecutor";
-import WhereBuilder from "./WhereBuilder";
+import type Model from "../Model.js";
+import { findPrimaryKeyColumn, getModelDb } from "../registry.js";
+import type { DeleteArgs, SelectArgs } from "../types.js";
+import FindExecutor from "./FindExecutor.js";
+import UpdateExecutor from "./UpdateExecutor.js";
+import WhereBuilder from "./WhereBuilder.js";
 import {
   AliasAllocator,
+  SqlParamBag,
+  chunkValues,
   cleanupFileRefs,
   isOneField,
   isPlainObject,
   quoteIdent,
-} from "./sqlUtils";
+} from "./sqlUtils.js";
 
 class DeleteExecutor {
   constructor(
@@ -23,7 +25,8 @@ class DeleteExecutor {
     const db = getModelDb(this.model);
     const run = () => this.runInternal();
 
-    if (!this.isSubquery && this.args.transaction !== false) {
+    const useTx = !this.isSubquery && (this.args.transaction ?? !db.inTransaction);
+    if (useTx) {
       return db.transaction(run);
     }
     return run();
@@ -64,59 +67,66 @@ class DeleteExecutor {
       .filter(([, f]) => f.meta.kind === "file")
       .map(([col]) => col);
 
-    let fileRefs: string[] = [];
-    if (
-      fileCols.length > 0 &&
-      (db.config.file || (typeof window !== "undefined" && db.config.bridge?.basepath))
-    ) {
+    const fileRefs: string[] = [];
+    if (fileCols.length > 0 && db.hasFileStorage) {
       const fileSelect: SelectArgs<any> = {};
       for (const c of fileCols) fileSelect[c] = true;
-      const fileRows = await new FindExecutor(
-        {
-          select: fileSelect,
-          where: { [pkCol]: { in: targetIds } },
-          debug: false,
-        },
-        this.model,
-      ).execute();
-      for (const row of fileRows) {
-        for (const c of fileCols) {
-          if (typeof row[c] === "string" && row[c]) {
-            fileRefs.push(row[c] as string);
+      for (const idChunk of chunkValues(targetIds)) {
+        const fileRows = await new FindExecutor(
+          {
+            select: fileSelect,
+            where: { [pkCol]: { in: idChunk } },
+            debug: false,
+          },
+          this.model,
+        ).execute();
+        for (const row of fileRows) {
+          for (const c of fileCols) {
+            if (typeof row[c] === "string" && row[c]) {
+              fileRefs.push(row[c] as string);
+            }
           }
         }
       }
     }
 
-    const results = this.isSubquery
-      ? []
-      : await new FindExecutor(
+    const results: Record<string, unknown>[] = [];
+    if (!this.isSubquery) {
+      for (const idChunk of chunkValues(targetIds)) {
+        const rows = await new FindExecutor(
           {
             select: this.args.select,
-            where: { [pkCol]: { in: targetIds } },
+            where: { [pkCol]: { in: idChunk } },
             debug: this.args.debug,
           },
           this.model,
         ).execute();
+        results.push(...rows);
+      }
+    }
 
     await this.handleReferencingModels(targetIds, pkCol);
 
-    const allocator = new AliasAllocator();
-    const alias = allocator.next();
-    const wargs = new WhereBuilder(
-      { [pkCol]: { in: targetIds } },
-      this.model,
-      engine,
-      alias,
-      allocator,
-    );
+    for (const idChunk of chunkValues(targetIds)) {
+      const allocator = new AliasAllocator();
+      const alias = allocator.next();
+      const paramBag = new SqlParamBag(engine);
+      const wargs = new WhereBuilder(
+        { [pkCol]: { in: idChunk } },
+        this.model,
+        engine,
+        alias,
+        allocator,
+        paramBag,
+      );
 
-    const sql =
-      engine === "mysql"
-        ? `DELETE ${alias} FROM ${quoteIdent(this.model.table, engine)} AS ${alias} ${wargs.sql}`.trim()
-        : `DELETE FROM ${quoteIdent(this.model.table, engine)} AS ${alias} ${wargs.sql}`.trim();
+      const sql =
+        engine === "mysql"
+          ? `DELETE ${alias} FROM ${quoteIdent(this.model.table, engine)} AS ${alias} ${wargs.sql}`.trim()
+          : `DELETE FROM ${quoteIdent(this.model.table, engine)} AS ${alias} ${wargs.sql}`.trim();
 
-    await db.query(sql, this.args.debug);
+      await db.query(sql, paramBag.values, this.args.debug);
+    }
 
     if (fileRefs.length > 0) {
       await cleanupFileRefs(db, fileRefs);
@@ -140,23 +150,6 @@ class DeleteExecutor {
           continue;
         }
 
-        const whereClause = isSelf
-          ? { [col]: { in: targetIds }, [otherPk]: { notIn: targetIds } }
-          : { [col]: { in: targetIds } };
-
-        if (field.meta.nullable && (!field.onDeleteAction || field.onDeleteAction === "SET NULL")) {
-          await new UpdateExecutor(
-            {
-              data: { [col]: null },
-              where: whereClause,
-              debug: this.args.debug,
-            },
-            other,
-            true,
-          ).execute();
-          continue;
-        }
-
         if (
           field.onDeleteAction === "RESTRICT" ||
           field.onDeleteAction === "NO ACTION"
@@ -164,14 +157,42 @@ class DeleteExecutor {
           continue;
         }
 
-        await new DeleteExecutor(
-          {
-            where: whereClause,
-            debug: this.args.debug,
-          },
-          other,
-          true,
-        ).execute();
+        const notInClause = isSelf
+          ? targetIds.length <= 500
+            ? { [otherPk]: { notIn: targetIds } }
+            : { AND: chunkValues(targetIds).map((c) => ({ [otherPk]: { notIn: c } })) }
+          : null;
+
+        for (const idChunk of chunkValues(targetIds)) {
+          const whereClause = notInClause
+            ? { AND: [{ [col]: { in: idChunk } }, notInClause] }
+            : { [col]: { in: idChunk } };
+
+          if (
+            field.meta.nullable &&
+            (!field.onDeleteAction || field.onDeleteAction === "SET NULL")
+          ) {
+            await new UpdateExecutor(
+              {
+                data: { [col]: null },
+                where: whereClause as any,
+                debug: this.args.debug,
+              },
+              other,
+              true,
+            ).execute();
+            continue;
+          }
+
+          await new DeleteExecutor(
+            {
+              where: whereClause as any,
+              debug: this.args.debug,
+            },
+            other,
+            true,
+          ).execute();
+        }
       }
     }
     void targetPkCol;

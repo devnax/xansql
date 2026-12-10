@@ -1,4 +1,4 @@
-import XQLField, { SUBSCRIBE } from "./XQLField";
+import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLID extends XQLField<number> {
   declare readonly _isId: true;

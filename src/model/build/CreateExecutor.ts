@@ -1,21 +1,23 @@
-import type { DialectEngine } from "../../dialect/types";
-import type Model from "../Model";
+import type { DialectEngine } from "../../dialect/types.js";
+import type Model from "../Model.js";
 import {
   findPrimaryKeyColumn,
   getModelDb,
   resolveRelationModel,
-} from "../registry";
-import type { CreateArgs, SelectArgs } from "../types";
-import FindExecutor from "./FindExecutor";
+} from "../registry.js";
+import type { CreateArgs, SelectArgs } from "../types.js";
+import FindExecutor from "./FindExecutor.js";
 import {
+  SqlParamBag,
   assertColumnExists,
+  chunkValues,
   cleanupFileRefs,
   isManyField,
   isOneField,
   isPlainObject,
-  prepareWriteSqlValue,
+  prepareWriteSqlParam,
   quoteIdent,
-} from "./sqlUtils";
+} from "./sqlUtils.js";
 
 class CreateExecutor {
   constructor(
@@ -28,7 +30,8 @@ class CreateExecutor {
     const db = getModelDb(this.model);
     const run = () => this.runInternal();
 
-    if (!this.isSubquery && this.args.transaction !== false) {
+    const useTx = !this.isSubquery && (this.args.transaction ?? !db.inTransaction);
+    if (useTx) {
       return db.transaction(run);
     }
     return run();
@@ -61,14 +64,19 @@ class CreateExecutor {
     const select =
       this.args.select ?? this.buildDefaultSelect(items, this.model);
 
-    return new FindExecutor(
-      {
-        select,
-        where: { [pkCol]: { in: validIds } },
-        debug: this.args.debug,
-      },
-      this.model,
-    ).execute();
+    const results: Record<string, unknown>[] = [];
+    for (const idChunk of chunkValues(validIds)) {
+      const rows = await new FindExecutor(
+        {
+          select,
+          where: { [pkCol]: { in: idChunk } },
+          debug: this.args.debug,
+        },
+        this.model,
+      ).execute();
+      results.push(...rows);
+    }
+    return results;
   }
 
   private validateShape(item: unknown): asserts item is Record<string, unknown> {
@@ -89,7 +97,8 @@ class CreateExecutor {
     const schema = this.model.schema;
 
     const columnNames: string[] = [];
-    const sqlValues: string[] = [];
+    const placeholders: string[] = [];
+    const paramBag = new SqlParamBag(engine);
     const manyRelations: Record<string, unknown> = {};
     const uploadedRefs: string[] = [];
 
@@ -105,16 +114,15 @@ class CreateExecutor {
         if (field.meta.kind === "id") {
           if (col in data && data[col] !== undefined) {
             columnNames.push(quoteIdent(col, engine));
-            sqlValues.push(
-              await prepareWriteSqlValue(
-                db,
-                this.model,
-                col,
-                field,
-                data[col],
-                uploadedRefs,
-              ),
+            const paramVal = await prepareWriteSqlParam(
+              db,
+              this.model,
+              col,
+              field,
+              data[col],
+              uploadedRefs,
             );
+            placeholders.push(paramBag.add(paramVal));
           }
           continue;
         }
@@ -140,20 +148,23 @@ class CreateExecutor {
         }
 
         columnNames.push(quoteIdent(col, engine));
-        sqlValues.push(
-          await prepareWriteSqlValue(
-            db,
-            this.model,
-            col,
-            field,
-            resolved,
-            uploadedRefs,
-          ),
+        const paramVal = await prepareWriteSqlParam(
+          db,
+          this.model,
+          col,
+          field,
+          resolved,
+          uploadedRefs,
         );
+        placeholders.push(paramBag.add(paramVal));
       }
 
-      const sql = this.buildInsertSql(engine, columnNames, sqlValues, pkCol);
-      const res = await db.query<Record<string, unknown>>(sql, this.args.debug);
+      const sql = this.buildInsertSql(engine, columnNames, placeholders, pkCol);
+      const res = await db.query<Record<string, unknown>>(
+        sql,
+        paramBag.values,
+        this.args.debug,
+      );
 
       let insertId: unknown = data[pkCol] ?? res.insertId;
       if (engine === "postgres" && res.results.length > 0) {
@@ -196,7 +207,7 @@ class CreateExecutor {
   private buildInsertSql(
     engine: DialectEngine,
     columnNames: string[],
-    sqlValues: string[],
+    placeholders: string[],
     pkCol: string,
   ): string {
     const tableIdent = quoteIdent(this.model.table, engine);
@@ -210,7 +221,7 @@ class CreateExecutor {
       return `INSERT INTO ${tableIdent} DEFAULT VALUES${returning}`;
     }
 
-    return `INSERT INTO ${tableIdent} (${columnNames.join(", ")}) VALUES (${sqlValues.join(", ")})${returning}`;
+    return `INSERT INTO ${tableIdent} (${columnNames.join(", ")}) VALUES (${placeholders.join(", ")})${returning}`;
   }
 
   private buildDefaultSelect(

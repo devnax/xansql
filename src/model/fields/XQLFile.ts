@@ -1,4 +1,4 @@
-import XQLField, { SUBSCRIBE } from "./XQLField";
+import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLFile extends XQLField<File> {
   constructor(maxSizeBytes?: number) {

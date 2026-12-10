@@ -1,16 +1,17 @@
-import type { DialectRow } from "../../dialect/types";
-import type Model from "../Model";
-import { getModelDb } from "../registry";
-import type { AggregateArgs, AggregateFunction } from "../types";
-import LimitBuilder from "./LimitBuilder";
-import WhereBuilder from "./WhereBuilder";
+import type { DialectRow } from "../../dialect/types.js";
+import type Model from "../Model.js";
+import { getModelDb } from "../registry.js";
+import type { AggregateArgs, AggregateFunction } from "../types.js";
+import LimitBuilder from "./LimitBuilder.js";
+import WhereBuilder from "./WhereBuilder.js";
 import {
   AliasAllocator,
+  SqlParamBag,
   assertScalarColumn,
   isPlainObject,
   parseSqlValue,
   quoteIdent,
-} from "./sqlUtils";
+} from "./sqlUtils.js";
 
 const AGGREGATE_FUNCTIONS = new Set<AggregateFunction>([
   "count",
@@ -31,9 +32,10 @@ class AggregateExecutor {
     const engine = db.config.dialect.engine;
     const allocator = new AliasAllocator();
     const alias = allocator.next();
+    const paramBag = new SqlParamBag(engine);
 
     const selectParts: string[] = [];
-    const aggResultKeys: string[] = [];
+    const aggResultSpecs: { key: string; fn: AggregateFunction }[] = [];
     const groupCols = Array.isArray(this.args.group) ? this.args.group : [];
 
     for (const col of groupCols) {
@@ -58,10 +60,11 @@ class AggregateExecutor {
         if (!AGGREGATE_FUNCTIONS.has(fn as AggregateFunction)) {
           throw new Error(`Unsupported aggregate function "${fn}".`);
         }
-        const resultAlias = `${fn}_${col}`;
-        aggResultKeys.push(resultAlias);
+        const aggFn = fn as AggregateFunction;
+        const resultAlias = `${aggFn}_${col}`;
+        aggResultSpecs.push({ key: resultAlias, fn: aggFn });
         selectParts.push(
-          `${fn.toUpperCase()}(${alias}.${quoteIdent(col, engine)}) AS ${quoteIdent(resultAlias, engine)}`,
+          `${aggFn.toUpperCase()}(${alias}.${quoteIdent(col, engine)}) AS ${quoteIdent(resultAlias, engine)}`,
         );
       }
     }
@@ -78,6 +81,7 @@ class AggregateExecutor {
       engine,
       alias,
       allocator,
+      paramBag,
     );
 
     const groupSql = groupCols.length
@@ -108,7 +112,11 @@ class AggregateExecutor {
         .replace(/\s+/g, " ")
         .trim();
 
-    const res = await db.query<DialectRow>(sql, this.args.debug);
+    const res = await db.query<DialectRow>(
+      sql,
+      paramBag.values,
+      this.args.debug,
+    );
 
     return res.results.map((row) => {
       const parsed: Record<string, unknown> = {};
@@ -116,9 +124,13 @@ class AggregateExecutor {
         const field = this.model.schema[col];
         parsed[col] = parseSqlValue(field, row[col]);
       }
-      for (const key of aggResultKeys) {
+      for (const { key, fn } of aggResultSpecs) {
         const raw = row[key];
-        parsed[key] = raw === null || raw === undefined ? 0 : Number(raw);
+        if (raw === null || raw === undefined) {
+          parsed[key] = fn === "count" ? 0 : null;
+        } else {
+          parsed[key] = Number(raw);
+        }
       }
       return parsed;
     });

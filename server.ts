@@ -216,7 +216,6 @@ serverApi.post("/tx-test", async (req, res) => {
             email: `rollback-${stamp}@xansql.dev`,
             role: "viewer",
           },
-          transaction: false,
         });
         throw new Error("Simulated failure inside db.transaction()");
       });
@@ -242,11 +241,9 @@ serverApi.post("/tx-test", async (req, res) => {
           email: `commit-${stamp}@xansql.dev`,
           role: "editor",
         },
-        transaction: false,
       });
       const [meta] = await UserMetaModel.create({
         data: { key: "tx", value: "committed", user: user.id },
-        transaction: false,
       });
       return { user, meta };
     });

@@ -1,4 +1,4 @@
-import XQLField, { SUBSCRIBE } from "./XQLField";
+import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLDate extends XQLField<Date> {
   constructor() {

@@ -1,15 +1,20 @@
-import type { DialectEngine } from "../../dialect/types";
-import type { ColumnSnapshot, ForeignKeyReference } from "./types";
+import type { DialectEngine } from "../../dialect/types.js";
+import {
+  escapeStringLiteral,
+  quoteIdent,
+} from "../../model/build/sqlUtils.js";
+import type { ColumnSnapshot, ForeignKeyReference } from "./types.js";
 
-export function quoteIdent(name: string, engine: DialectEngine): string {
-  return engine === "mysql" ? `\`${name}\`` : `"${name}"`;
+export { quoteIdent };
+
+export function escapeSqlString(
+  value: string,
+  engine?: DialectEngine,
+): string {
+  return escapeStringLiteral(value, engine);
 }
 
-export function escapeSqlString(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
-}
-
-function formatDefaultLiteral(
+export function formatDefaultLiteral(
   value: unknown,
   engine: DialectEngine,
 ): string | null {
@@ -20,9 +25,10 @@ function formatDefaultLiteral(
     if (engine === "sqlite") return value ? "1" : "0";
     return value ? "TRUE" : "FALSE";
   }
-  if (typeof value === "string") return escapeSqlString(value);
-  if (value instanceof Date) return escapeSqlString(value.toISOString());
-  if (typeof value === "object") return escapeSqlString(JSON.stringify(value));
+  if (typeof value === "string") return escapeSqlString(value, engine);
+  if (value instanceof Date) return escapeSqlString(value.toISOString(), engine);
+  if (typeof value === "object")
+    return escapeSqlString(JSON.stringify(value), engine);
   return null;
 }
 
@@ -42,7 +48,7 @@ function resolveNumberSqlType(
   return engine === "mysql" ? "INT" : "INTEGER";
 }
 
-function resolveColumnType(
+export function resolveColumnType(
   meta: ColumnSnapshot,
   engine: DialectEngine,
 ): string {
@@ -66,7 +72,7 @@ function resolveColumnType(
     case "enum": {
       const vals = meta.enumValues ?? [];
       if (engine === "mysql" && vals.length > 0) {
-        return `ENUM(${vals.map(escapeSqlString).join(", ")})`;
+        return `ENUM(${vals.map((v) => escapeSqlString(v, engine)).join(", ")})`;
       }
       return "TEXT";
     }
@@ -105,7 +111,9 @@ export function columnDefinitionSql(
   if (meta.unique) parts.push("UNIQUE");
 
   if (meta.kind === "enum" && engine !== "mysql" && meta.enumValues?.length) {
-    const allowed = meta.enumValues.map(escapeSqlString).join(", ");
+    const allowed = meta.enumValues
+      .map((v) => escapeSqlString(v, engine))
+      .join(", ");
     parts.push(`CHECK (${quoteIdent(columnName, engine)} IN (${allowed}))`);
   }
 

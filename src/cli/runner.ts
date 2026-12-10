@@ -1,5 +1,5 @@
 import { Command, Option } from "commander";
-import type { DialectEngine } from "../dialect/types";
+import type { DialectEngine } from "../dialect/types.js";
 import {
   runInit,
   runList,
@@ -9,9 +9,9 @@ import {
   runQuery,
   runSeed,
   runStatus,
-} from "./commands";
-import { getXansqlRoot } from "./discovery";
-import { chalk, pc } from "./utils/ui";
+} from "./commands/index.js";
+import { getXansqlRoot } from "./discovery.js";
+import { chalk, pc } from "./utils/ui.js";
 
 type GlobalOptions = {
   dir?: string;
@@ -38,16 +38,25 @@ export async function runCli(argv: string[]): Promise<void> {
 
   program
     .command("init")
-    .description("Create /xansql/<db> (default: main)")
+    .description("Create /xansql/<db> (interactive prompt in TTY)")
     .argument("[db]", "Database name (default: main)")
     .addOption(
-      new Option("--dialect <engine>", "Database dialect")
-        .choices(["sqlite", "mysql", "postgres"])
-        .default("sqlite"),
+      new Option("--dialect <engine>", "Database dialect").choices([
+        "sqlite",
+        "mysql",
+        "postgres",
+      ]),
     )
+    .option("-y, --yes", "Skip interactive prompts and use defaults/flags")
     .action(
-      async (db: string | undefined, options: { dialect: DialectEngine }) => {
-        await runInit(getRoot(), resolveDbArg(db) ?? "main", options.dialect);
+      async (
+        db: string | undefined,
+        options: { dialect?: DialectEngine; yes?: boolean },
+      ) => {
+        await runInit(getRoot(), resolveDbArg(db), {
+          dialect: options.dialect,
+          yes: options.yes,
+        });
       },
     );
 
@@ -78,13 +87,19 @@ export async function runCli(argv: string[]): Promise<void> {
     .command("migrate")
     .description("Generate schema diff migration and apply pending")
     .argument("[db]", "Database name")
+    .option("-n, --name <name>", "Custom name for generated migration", "migration")
     .option("-f, --force", "Drop tables and re-run migrations")
     .option("-r, --rollback", "Rollback the latest applied migration")
     .option("-s, --status", "Show applied and pending migrations")
     .action(
       async (
         db: string | undefined,
-        options: { force?: boolean; rollback?: boolean; status?: boolean },
+        options: {
+          name?: string;
+          force?: boolean;
+          rollback?: boolean;
+          status?: boolean;
+        },
       ) => {
         await runMigrate(getRoot(), resolveDbArg(db), options);
       },

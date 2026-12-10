@@ -1,51 +1,47 @@
-import type { Router as ClientRouter } from "httpseal/client";
-import type { Router as ServerRouter } from "httpseal/server";
-import type { Dialect, DialectResult, DialectRow } from "./dialect/types";
-import Model from "./model/Model";
-import { attachModelDb } from "./model/registry";
+import type { AsyncLocalStorage } from "node:async_hooks";
+import { XansqlBridge } from "./bridge.js";
+import type { Dialect, DialectResult, DialectRow } from "./dialect/types.js";
+import Model from "./model/Model.js";
+import { attachModelDb } from "./model/registry.js";
 import type {
+  XansqlBridgeAction,
   XansqlConfig,
-  XansqlHooks,
-  XansqlMigrationsConfig,
   XansqlQueryLog,
-} from "./types";
+} from "./types.js";
 
 export type {
+  XansqlBridgeAction,
+  XansqlBridgeAuthMeta,
   XansqlConfig,
   XansqlHooks,
   XansqlMigrationsConfig,
   XansqlQueryLog,
-};
+} from "./types.js";
 
 export const XANSQL_INSTANCE = Symbol.for("xansql.instance");
 
-async function loadServerHttpseal(): Promise<typeof import("httpseal/server")> {
-  const pkg = "httpseal/server";
-  try {
-    return await import(/* @vite-ignore */ pkg);
-  } catch (err: any) {
-    if (err?.code !== "ERR_MODULE_NOT_FOUND") throw err;
-    const jitiPkg = "jiti";
-    const { createJiti } = await import(/* @vite-ignore */ jitiPkg);
-    const jiti = createJiti(process.cwd());
-    return (await jiti.import(pkg)) as typeof import("httpseal/server");
-  }
+type TxContext = {
+  dialect: Dialect;
+  depth: number;
+};
+
+async function createTxStorage(): Promise<AsyncLocalStorage<TxContext> | null> {
+  if (typeof window !== "undefined") return null;
+  const hooksPkg = "node:async_hooks";
+  const { AsyncLocalStorage: ALS } = (await import(
+    /* @vite-ignore */ hooksPkg
+  )) as typeof import("node:async_hooks");
+  return new ALS<TxContext>();
 }
 
 class Xansql {
   readonly [XANSQL_INSTANCE] = true;
   #models = new Map<string, Model>();
   #config: XansqlConfig;
-  #txDepth = 0;
-  #bridge: {
-    server: ServerRouter | null;
-    client: ClientRouter | null;
-    fileRunner: ServerRouter | null;
-  } = {
-    server: null,
-    client: null,
-    fileRunner: null,
-  };
+  #txStorage: AsyncLocalStorage<TxContext> | null = null;
+  #txStoragePromise: Promise<AsyncLocalStorage<TxContext> | null> | null = null;
+  #fallbackTxDepth = 0;
+  #bridge: XansqlBridge;
 
   constructor(config: XansqlConfig) {
     const isServer = typeof window === "undefined";
@@ -53,6 +49,7 @@ class Xansql {
       throw new Error("Xansql dialect is required on the server.");
     }
 
+    let isClientBridge = false;
     if (!isServer && !config.dialect) {
       if (!config.bridge?.basepath) {
         throw new Error(
@@ -60,69 +57,40 @@ class Xansql {
         );
       }
 
+      isClientBridge = true;
       this.#config = {
         ...config,
         dialect: {
           engine: config.bridge.engine ?? "mysql",
           supportsTransactions: false,
-          execute: async (sql) => {
-            const client = await this.#getBridgeClient();
-            const raw = await client.post("/query", {
-              body: { sql },
-            });
-            return JSON.parse(raw) as DialectResult;
+          execute: async () => {
+            throw new Error(
+              "Raw SQL execution is disabled in the browser bridge. Use Model methods instead.",
+            );
           },
         },
       };
-      return;
+    } else {
+      this.#config = { ...config };
     }
 
-    this.#config = { ...config };
+    this.#bridge = new XansqlBridge(
+      () => this.#config,
+      this.#models,
+      isClientBridge,
+    );
   }
 
-  async #getBridgeClient(): Promise<ClientRouter> {
-    if (!this.#bridge.client) {
-      const basepath = this.#config.bridge?.basepath;
-      if (!basepath) {
-        throw new Error("Xansql bridge.basepath is not configured.");
-      }
-      const { Router } = await import("httpseal/client");
-      this.#bridge.client = new Router(basepath);
-    }
-    return this.#bridge.client;
+  get isBridgeClient(): boolean {
+    return this.#bridge.isClientBridge;
   }
 
-  async #getServerFileRouter(): Promise<ServerRouter> {
-    if (this.#bridge.server) return this.#bridge.server;
-    if (!this.#bridge.fileRunner) {
-      if (!this.#config.file) {
-        throw new Error("File config is not configured in Xansql config.");
-      }
-      const { Router } = await loadServerHttpseal();
-      this.#bridge.fileRunner = new Router("/", { file: this.#config.file });
-    }
-    return this.#bridge.fileRunner!;
+  get hasFileStorage(): boolean {
+    return this.#bridge.hasFileStorage;
   }
 
-  async uploadFile(file: File): Promise<string> {
-    if (typeof window !== "undefined" && this.#config.bridge?.basepath) {
-      const client = await this.#getBridgeClient();
-      const meta = await client.uploadFile(file);
-      return meta.id;
-    }
-    const router = await this.#getServerFileRouter();
-    const meta = await router.uploadFile(file);
-    return meta.id;
-  }
-
-  async deleteFile(id: string): Promise<void> {
-    if (typeof window !== "undefined" && this.#config.bridge?.basepath) {
-      const client = await this.#getBridgeClient();
-      await client.deleteFile(id);
-      return;
-    }
-    const router = await this.#getServerFileRouter();
-    await router.deleteFile(id);
+  get inTransaction(): boolean {
+    return Boolean(this.#txStorage?.getStore()) || this.#fallbackTxDepth > 0;
   }
 
   get config(): Readonly<XansqlConfig & { dialect: Dialect }> {
@@ -133,42 +101,36 @@ class Xansql {
     return this.#models;
   }
 
+  async callBridge<R = unknown>(
+    model: string,
+    action: XansqlBridgeAction,
+    args?: unknown,
+  ): Promise<R> {
+    return this.#bridge.call<R>(model, action, args);
+  }
+
+  async uploadFile(file: File): Promise<string> {
+    return this.#bridge.uploadFile(file);
+  }
+
+  async deleteFile(id: string): Promise<void> {
+    return this.#bridge.deleteFile(id);
+  }
+
   async serve(request: Request) {
-    if (typeof window !== "undefined" || !this.#config.bridge?.basepath) {
-      throw new Error(
-        "Xansql.serve() requires a server environment and bridge.basepath.",
-      );
-    }
+    return this.#bridge.serve(request);
+  }
 
-    if (!this.#bridge.server) {
-      const { Router } = await loadServerHttpseal();
-      const { basepath, authorized } = this.#config.bridge;
-      const router: ServerRouter = new Router(basepath, {
-        file: this.#config.file ?? "./uploads",
-        secureCookies: request.url.startsWith("https://"),
+  async #getTxStorage(): Promise<AsyncLocalStorage<TxContext> | null> {
+    if (this.#txStorage) return this.#txStorage;
+    if (typeof window !== "undefined") return null;
+    if (!this.#txStoragePromise) {
+      this.#txStoragePromise = createTxStorage().then((als) => {
+        this.#txStorage = als;
+        return als;
       });
-
-      if (authorized) {
-        router.use(async (next) => {
-          const ctx = router.context();
-          if (!(await authorized(ctx))) {
-            return ctx.error("Forbidden", 403);
-          }
-          return next();
-        });
-      }
-
-      router.post("/query", async () => {
-        const ctx = router.context();
-        const { sql } = await ctx.body();
-        const res = await this.query(sql);
-        return ctx.send(res);
-      });
-
-      this.#bridge.server = router;
     }
-
-    return await this.#bridge.server.fetch(request);
+    return this.#txStoragePromise;
   }
 
   model<SClass extends Model>(Schema: new () => SClass): SClass {
@@ -183,37 +145,47 @@ class Xansql {
 
   async query<R = DialectRow>(
     sql: string,
+    paramsOrDebug?: unknown[] | boolean,
     debug?: boolean,
   ): Promise<DialectResult<R>> {
-    const dialect = this.config.dialect;
-    const { hooks, debug: configDebug } = this.#config;
-    const activeDebug = debug ?? configDebug;
-    const rewritten = await hooks?.beforeQuery?.(sql);
+    const params = Array.isArray(paramsOrDebug) ? paramsOrDebug : undefined;
+    const activeDebug =
+      typeof paramsOrDebug === "boolean"
+        ? paramsOrDebug
+        : (debug ?? this.#config.debug);
+
+    const activeDialect =
+      this.#txStorage?.getStore()?.dialect ?? this.config.dialect;
+    const { hooks } = this.#config;
+    const rewritten = await hooks?.beforeQuery?.(sql, params);
     const activeSql = typeof rewritten === "string" ? rewritten : sql;
 
     const start = performance.now();
     let result: DialectResult;
     try {
-      result = await dialect.execute(activeSql);
+      result = await activeDialect.execute(activeSql, params);
     } catch (error) {
-      await hooks?.onError?.(error, activeSql);
+      await hooks?.onError?.(error, activeSql, params);
       throw error;
     }
 
-    const afterResult = await hooks?.afterQuery?.(activeSql, result);
+    const afterResult = await hooks?.afterQuery?.(activeSql, result, params);
     const finalResult = afterResult ?? result;
 
     if (activeDebug) {
       const log: XansqlQueryLog = {
         sql: activeSql,
+        ...(params && params.length > 0 ? { params } : {}),
         durationMs: performance.now() - start,
-        engine: dialect.engine,
+        engine: activeDialect.engine,
       };
       if (typeof activeDebug === "function") {
         activeDebug(log);
       } else {
+        const paramSuffix =
+          params && params.length > 0 ? ` ${JSON.stringify(params)}` : "";
         console.log(
-          `[xansql:${log.engine}] (${log.durationMs.toFixed(2)}ms) ${log.sql}`,
+          `[xansql:${log.engine}] (${log.durationMs.toFixed(2)}ms) ${log.sql}${paramSuffix}`,
         );
       }
     }
@@ -225,29 +197,84 @@ class Xansql {
     if (this.config.dialect.supportsTransactions === false) {
       return fn();
     }
-    const isOuter = this.#txDepth === 0;
-    this.#txDepth++;
-    if (isOuter) {
-      await this.query("BEGIN");
-    }
-    try {
-      const result = await fn();
+
+    const als = await this.#getTxStorage();
+    if (!als) {
+      const isOuter = this.#fallbackTxDepth === 0;
+      this.#fallbackTxDepth++;
       if (isOuter) {
-        await this.query("COMMIT");
+        await this.query("BEGIN");
       }
-      return result;
-    } catch (error) {
-      if (isOuter) {
-        try {
-          await this.query("ROLLBACK");
-        } catch {
-          // ignore rollback error when surfacing original failure
+      try {
+        const result = await fn();
+        if (isOuter) {
+          await this.query("COMMIT");
         }
+        return result;
+      } catch (error) {
+        if (isOuter) {
+          try {
+            await this.query("ROLLBACK");
+          } catch {
+            // ignore rollback error when surfacing original failure
+          }
+        }
+        throw error;
+      } finally {
+        this.#fallbackTxDepth--;
       }
-      throw error;
-    } finally {
-      this.#txDepth--;
     }
+
+    const existing = als.getStore();
+    if (existing) {
+      const nextDepth = existing.depth + 1;
+      const savepoint = `_xan_sp_${nextDepth}`;
+      await this.query(`SAVEPOINT ${savepoint}`);
+      try {
+        const result = await als.run(
+          { dialect: existing.dialect, depth: nextDepth },
+          fn,
+        );
+        await this.query(`RELEASE SAVEPOINT ${savepoint}`);
+        return result;
+      } catch (error) {
+        try {
+          await this.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+          await this.query(`RELEASE SAVEPOINT ${savepoint}`);
+        } catch {
+          // ignore savepoint rollback failure when surfacing original error
+        }
+        throw error;
+      }
+    }
+
+    const runOuter = async (connDialect: Dialect): Promise<T> => {
+      return als.run({ dialect: connDialect, depth: 1 }, async () => {
+        await this.query("BEGIN");
+        try {
+          const result = await fn();
+          await this.query("COMMIT");
+          return result;
+        } catch (error) {
+          try {
+            await this.query("ROLLBACK");
+          } catch {
+            // ignore rollback error when surfacing original failure
+          }
+          throw error;
+        }
+      });
+    };
+
+    if (this.config.dialect.withConnection) {
+      return this.config.dialect.withConnection(runOuter);
+    }
+
+    return runOuter(this.config.dialect);
+  }
+
+  async close(): Promise<void> {
+    await this.#config.dialect?.close?.();
   }
 }
 

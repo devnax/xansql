@@ -17,6 +17,15 @@ export function getSeedsDir(dbDir: string): string {
   return path.join(dbDir, "seed");
 }
 
+export function formatDisplayPath(targetPath: string): string {
+  const rel = path.relative(process.cwd(), targetPath).replace(/\\/g, "/");
+  if (!rel) return ".";
+  if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+    return rel;
+  }
+  return targetPath;
+}
+
 export function toSnakePlural(name: string): string {
   const snake = name
     .replace(/Schema$/, "")

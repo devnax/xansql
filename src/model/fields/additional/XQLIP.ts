@@ -1,5 +1,5 @@
-import { SUBSCRIBE } from "../XQLField";
-import XQLString from "../XQLString";
+import { SUBSCRIBE } from "../XQLField.js";
+import XQLString from "../XQLString.js";
 
 const IPV4_REGEX =
   /^(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;

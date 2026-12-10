@@ -1,5 +1,5 @@
-import type { RelationConstructor } from "../types";
-import XQLField from "./XQLField";
+import type { RelationConstructor } from "../types.js";
+import XQLField from "./XQLField.js";
 
 export type ReferentialAction =
   | "CASCADE"
@@ -9,21 +9,12 @@ export type ReferentialAction =
 
 class XQLOne<M = any> extends XQLField<number> {
   declare readonly _relationModel?: M;
-  columnName?: string;
   onDeleteAction?: ReferentialAction;
   onUpdateAction?: ReferentialAction;
 
   constructor(public schema: RelationConstructor<M>) {
     super("one");
     this.index();
-  }
-
-  column<Self extends Omit<XQLOne<any>, "_valueType">>(
-    this: Self,
-    name: string,
-  ): Self {
-    (this as unknown as XQLOne<any>).columnName = name;
-    return this;
   }
 
   onDelete<Self extends Omit<XQLOne<any>, "_valueType">>(

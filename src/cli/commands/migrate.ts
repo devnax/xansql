@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { resolveDatabases } from "../discovery";
-import { loadDatabase } from "../loader";
-import { quoteIdent } from "../sql/dialectTypes";
+import type { DialectEngine } from "../../dialect/types.js";
+import { resolveDatabases } from "../discovery.js";
+import { loadDatabase } from "../loader.js";
+import { quoteIdent } from "../sql/dialectTypes.js";
 import {
   diffSnapshotsWithDown,
   dropTablesStatements,
@@ -10,10 +11,15 @@ import {
   parseMigrationSections,
   snapshotFromModels,
   splitSqlStatements,
-} from "../sql/snapshot";
-import type { SchemaSnapshot } from "../sql/types";
-import { ensureDir, formatTimestamp, getMigrationsDir } from "../utils/fs";
-import { chalk, formatDbTag, pc, withSpinner } from "../utils/ui";
+} from "../sql/snapshot.js";
+import type { SchemaSnapshot } from "../sql/types.js";
+import {
+  ensureDir,
+  formatDisplayPath,
+  formatTimestamp,
+  getMigrationsDir,
+} from "../utils/fs.js";
+import { chalk, formatDbTag, pc, withSpinner } from "../utils/ui.js";
 
 type LoadedDb = Awaited<ReturnType<typeof loadDatabase>>["db"];
 
@@ -57,6 +63,10 @@ function readSnapshot(snapshotPath: string): SchemaSnapshot {
   return JSON.parse(fs.readFileSync(snapshotPath, "utf8")) as SchemaSnapshot;
 }
 
+function writeSnapshot(snapshotPath: string, snapshot: SchemaSnapshot): void {
+  fs.writeFileSync(snapshotPath, JSON.stringify(snapshot, null, 2), "utf8");
+}
+
 function formatSqlStatements(statements: string[]): string {
   return statements
     .map((stmt) => (stmt.endsWith(";") ? stmt : `${stmt};`))
@@ -67,7 +77,7 @@ function uniqueMigrationFilename(
   migrationsDir: string,
   migrationName: string,
 ): string {
-  const safeName = migrationName.replace(/[^a-zA-Z0-9_-]+/g, "_");
+  const safeName = migrationName.replace(/[^a-zA-Z0-9_-]+/g, "_") || "migration";
   const stamp = formatTimestamp();
   let candidate = `${stamp}_${safeName}.sql`;
   let counter = 1;
@@ -90,7 +100,10 @@ function applyRollbackToSnapshot(
         stmt,
       );
     if (dropTableMatch) {
-      delete next[dropTableMatch[1]];
+      const target = dropTableMatch[1];
+      if (!target.startsWith("_xan_tmp_")) {
+        delete next[target];
+      }
       continue;
     }
 
@@ -112,7 +125,7 @@ function applyRollbackToSnapshot(
       );
     if (createTableMatch) {
       const table = createTableMatch[1];
-      if (modelSnapshot[table]) {
+      if (!table.startsWith("_xan_tmp_") && modelSnapshot[table]) {
         next[table] = JSON.parse(JSON.stringify(modelSnapshot[table]));
       }
       continue;
@@ -139,7 +152,7 @@ function generateMigrationFromDiff(
   migrationsDir: string,
   db: LoadedDb,
   migrationName: string,
-): { filename: string; count: number } | null {
+): { filename: string; count: number; nextSnapshot: SchemaSnapshot } | null {
   ensureDir(migrationsDir);
   const engine = db.config.dialect.engine;
   const snapshotPath = path.join(migrationsDir, "_snapshot.json");
@@ -151,7 +164,7 @@ function generateMigrationFromDiff(
     return null;
   }
 
-  const safeName = migrationName.replace(/[^a-zA-Z0-9_-]+/g, "_");
+  const safeName = migrationName.replace(/[^a-zA-Z0-9_-]+/g, "_") || "migration";
   const filename = uniqueMigrationFilename(migrationsDir, safeName);
   const filePath = path.join(migrationsDir, filename);
 
@@ -161,8 +174,50 @@ function generateMigrationFromDiff(
   const content = `-- up\n${upBody}\n\n-- down\n${downBody}\n`;
 
   fs.writeFileSync(filePath, content, "utf8");
-  fs.writeFileSync(snapshotPath, JSON.stringify(nextSnapshot, null, 2), "utf8");
-  return { filename, count: up.length };
+  return { filename, count: up.length, nextSnapshot };
+}
+
+async function withForeignKeysDisabled<T>(
+  db: LoadedDb,
+  engine: DialectEngine,
+  needed: boolean,
+  fn: () => Promise<T>,
+): Promise<T> {
+  if (!needed) return fn();
+  if (engine === "mysql") await db.query("SET FOREIGN_KEY_CHECKS = 0;");
+  if (engine === "sqlite") await db.query("PRAGMA foreign_keys = OFF;");
+  try {
+    return await fn();
+  } finally {
+    if (engine === "mysql") await db.query("SET FOREIGN_KEY_CHECKS = 1;");
+    if (engine === "sqlite") await db.query("PRAGMA foreign_keys = ON;");
+  }
+}
+
+async function runMigrationStatements(
+  db: LoadedDb,
+  engine: DialectEngine,
+  statements: string[],
+  afterRun?: () => Promise<void>,
+): Promise<void> {
+  const needsFkDisabled =
+    engine === "sqlite" &&
+    statements.some((s) => /\b(DROP\s+TABLE|RENAME\s+TO)\b/i.test(s));
+
+  const execAll = async () => {
+    for (const stmt of statements) {
+      await db.query(stmt);
+    }
+    if (afterRun) await afterRun();
+  };
+
+  await withForeignKeysDisabled(db, engine, needsFkDisabled, async () => {
+    if (engine === "mysql") {
+      await execAll();
+      return;
+    }
+    await db.transaction(execAll);
+  });
 }
 
 async function dropAllTablesForForce(
@@ -179,16 +234,11 @@ async function dropAllTablesForForce(
   const allTables = [...Object.keys(mergedSnapshot), migrationsTable];
   const dropSqls = dropTablesStatements(allTables, mergedSnapshot, engine);
 
-  if (engine === "mysql") await db.query("SET FOREIGN_KEY_CHECKS = 0;");
-  if (engine === "sqlite") await db.query("PRAGMA foreign_keys = OFF;");
-  try {
+  await withForeignKeysDisabled(db, engine, true, async () => {
     for (const sql of dropSqls) {
       await db.query(sql);
     }
-  } finally {
-    if (engine === "mysql") await db.query("SET FOREIGN_KEY_CHECKS = 1;");
-    if (engine === "sqlite") await db.query("PRAGMA foreign_keys = ON;");
-  }
+  });
 
   const hasSqlFiles =
     fs.existsSync(migrationsDir) &&
@@ -218,7 +268,7 @@ async function rollbackLastMigration(
   const filePath = path.join(migrationsDir, lastFile);
   if (!fs.existsSync(filePath)) {
     throw new Error(
-      `[${name}] Cannot rollback "${lastFile}": migration file is missing at ${filePath}.`,
+      `[${name}] Cannot rollback "${lastFile}": migration file is missing at ${formatDisplayPath(filePath)}.`,
     );
   }
 
@@ -238,17 +288,6 @@ async function rollbackLastMigration(
   const rollbackFilename = await withSpinner(
     `Rolling back ${lastFile}...`,
     async () => {
-      if (engine === "mysql") await db.query("SET FOREIGN_KEY_CHECKS = 0;");
-      if (engine === "sqlite") await db.query("PRAGMA foreign_keys = OFF;");
-      try {
-        for (const stmt of downStatements) {
-          await db.query(stmt);
-        }
-      } finally {
-        if (engine === "mysql") await db.query("SET FOREIGN_KEY_CHECKS = 1;");
-        if (engine === "sqlite") await db.query("PRAGMA foreign_keys = ON;");
-      }
-
       const targetBase =
         lastFile.replace(/^\d+_/, "").replace(/\.sql$/i, "") || "migration";
       const rollbackName = `rollback_${targetBase}`;
@@ -259,6 +298,31 @@ async function rollbackLastMigration(
         upStatements.length > 0
           ? formatSqlStatements(upStatements)
           : `-- Rollback: ${rollbackName}`;
+
+      const escapedRollbackFile = filename.replace(/'/g, "''");
+
+      const execRollback = async () => {
+        for (const stmt of downStatements) {
+          await db.query(stmt);
+        }
+        await db.query(
+          `INSERT INTO ${quoteIdent(migrationsTable, engine)} (${quoteIdent("name", engine)}) VALUES ('${escapedRollbackFile}');`,
+        );
+      };
+
+      await withForeignKeysDisabled(
+        db,
+        engine,
+        engine === "mysql" || engine === "sqlite",
+        async () => {
+          if (engine === "mysql") {
+            await execRollback();
+          } else {
+            await db.transaction(execRollback);
+          }
+        },
+      );
+
       fs.writeFileSync(
         rollbackPath,
         `-- up\n${upBody}\n\n-- down\n${downBody}\n`,
@@ -277,17 +341,9 @@ async function rollbackLastMigration(
           modelSnapshot,
           downStatements,
         );
-        fs.writeFileSync(
-          snapshotPath,
-          JSON.stringify(updatedSnapshot, null, 2),
-          "utf8",
-        );
+        writeSnapshot(snapshotPath, updatedSnapshot);
       }
 
-      const escapedRollbackFile = filename.replace(/'/g, "''");
-      await db.query(
-        `INSERT INTO ${quoteIdent(migrationsTable, engine)} (${quoteIdent("name", engine)}) VALUES ('${escapedRollbackFile}');`,
-      );
       return filename;
     },
     (filename) =>
@@ -324,7 +380,12 @@ async function printMigrationStatus(
 export async function runMigrate(
   rootDir: string,
   dbArg?: string,
-  options: { force?: boolean; rollback?: boolean; status?: boolean } = {},
+  options: {
+    name?: string;
+    force?: boolean;
+    rollback?: boolean;
+    status?: boolean;
+  } = {},
 ): Promise<void> {
   const activeModes = [options.force, options.rollback, options.status].filter(
     Boolean,
@@ -345,76 +406,90 @@ export async function runMigrate(
 
   for (const name of targets) {
     const { dir, db } = await loadDatabase(rootDir, name);
-    const engine = db.config.dialect.engine;
-    const migrationsDir = getMigrationsDir(dir, db.config.migrations?.dir);
-    const migrationsTable = db.config.migrations?.table ?? "_xansql_migrations";
+    try {
+      const engine = db.config.dialect.engine;
+      const migrationsDir = getMigrationsDir(dir, db.config.migrations?.dir);
+      const migrationsTable = db.config.migrations?.table ?? "_xansql_migrations";
 
-    if (options.status) {
-      await printMigrationStatus(name, db, migrationsDir, migrationsTable);
-      continue;
-    }
+      if (options.status) {
+        await printMigrationStatus(name, db, migrationsDir, migrationsTable);
+        continue;
+      }
 
-    ensureDir(migrationsDir);
+      ensureDir(migrationsDir);
 
-    if (options.rollback) {
-      await rollbackLastMigration(name, db, migrationsDir, migrationsTable);
-      continue;
-    }
+      if (options.rollback) {
+        await rollbackLastMigration(name, db, migrationsDir, migrationsTable);
+        continue;
+      }
 
-    if (options.force) {
-      const dropped = await withSpinner(
-        `Dropping tables for ${name} (--force)...`,
-        () => dropAllTablesForForce(db, migrationsDir, migrationsTable),
-        (count) =>
-          `${formatDbTag(name)} ${chalk.yellow(`Dropped ${count} table(s)`)} ${pc.dim("(--force)")}`,
+      if (options.force) {
+        const dropped = await withSpinner(
+          `Dropping tables for ${name} (--force)...`,
+          () => dropAllTablesForForce(db, migrationsDir, migrationsTable),
+          (count) =>
+            `${formatDbTag(name)} ${chalk.yellow(`Dropped ${count} table(s)`)} ${pc.dim("(--force)")}`,
+        );
+        void dropped;
+      }
+
+      const generated = generateMigrationFromDiff(
+        migrationsDir,
+        db,
+        options.name ?? "migration",
       );
-      void dropped;
-    }
+      if (generated) {
+        console.log(
+          `${formatDbTag(name)} ${chalk.cyan("Generated")} ${pc.bold(generated.filename)} ${pc.dim(`(${generated.count} statement(s))`)}`,
+        );
+      }
 
-    const generated = generateMigrationFromDiff(
-      migrationsDir,
-      db,
-      "migration",
-    );
-    if (generated) {
-      console.log(
-        `${formatDbTag(name)} ${chalk.cyan("Generated")} ${pc.bold(generated.filename)} ${pc.dim(`(${generated.count} statement(s))`)}`,
-      );
-    }
+      const applied = new Set(await getAppliedMigrations(db, migrationsTable));
+      const files = fs
+        .readdirSync(migrationsDir)
+        .filter((f) => f.endsWith(".sql"))
+        .sort();
+      const pending = files.filter((f) => !applied.has(f));
 
-    const applied = new Set(await getAppliedMigrations(db, migrationsTable));
-    const files = fs
-      .readdirSync(migrationsDir)
-      .filter((f) => f.endsWith(".sql"))
-      .sort();
-    const pending = files.filter((f) => !applied.has(f));
+      if (pending.length === 0) {
+        console.log(
+          `${formatDbTag(name)} ${chalk.green("Up to date")} ${pc.dim("(no pending migrations)")}`,
+        );
+        continue;
+      }
 
-    if (pending.length === 0) {
-      console.log(
-        `${formatDbTag(name)} ${chalk.green("Up to date")} ${pc.dim("(no pending migrations)")}`,
-      );
-      continue;
-    }
+      for (const file of pending) {
+        await withSpinner(
+          `Applying ${file}...`,
+          async () => {
+            const sqlContent = fs.readFileSync(
+              path.join(migrationsDir, file),
+              "utf8",
+            );
+            const { up } = parseMigrationSections(sqlContent);
+            const escapedFile = file.replace(/'/g, "''");
+            await runMigrationStatements(
+              db,
+              engine,
+              splitSqlStatements(up),
+              async () => {
+                await db.query(
+                  `INSERT INTO ${quoteIdent(migrationsTable, engine)} (${quoteIdent("name", engine)}) VALUES ('${escapedFile}');`,
+                );
+              },
+            );
+          },
+          `${formatDbTag(name)} ${chalk.green("Applied")} ${pc.bold(file)}`,
+        );
+      }
 
-    for (const file of pending) {
-      await withSpinner(
-        `Applying ${file}...`,
-        async () => {
-          const sqlContent = fs.readFileSync(
-            path.join(migrationsDir, file),
-            "utf8",
-          );
-          const { up } = parseMigrationSections(sqlContent);
-          for (const stmt of splitSqlStatements(up)) {
-            await db.query(stmt);
-          }
-          const escapedFile = file.replace(/'/g, "''");
-          await db.query(
-            `INSERT INTO ${quoteIdent(migrationsTable, engine)} (${quoteIdent("name", engine)}) VALUES ('${escapedFile}');`,
-          );
-        },
-        `${formatDbTag(name)} ${chalk.green("Applied")} ${pc.bold(file)}`,
-      );
+      const snapshotPath = path.join(migrationsDir, "_snapshot.json");
+      const finalSnapshot =
+        generated?.nextSnapshot ??
+        snapshotFromModels(db.models, db.config.tablePrefix);
+      writeSnapshot(snapshotPath, finalSnapshot);
+    } finally {
+      await db.close();
     }
   }
 }

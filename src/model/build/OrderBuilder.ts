@@ -1,7 +1,7 @@
-import type { DialectEngine } from "../../dialect/types";
-import type Model from "../Model";
-import { findPrimaryKeyColumn, resolveRelationModel } from "../registry";
-import type { OrderArgs, OrderDirection } from "../types";
+import type { DialectEngine } from "../../dialect/types.js";
+import type Model from "../Model.js";
+import { findPrimaryKeyColumn, resolveRelationModel } from "../registry.js";
+import type { OrderArgs, OrderDirection } from "../types.js";
 import {
   AliasAllocator,
   assertColumnExists,
@@ -9,7 +9,7 @@ import {
   isOneField,
   isPlainObject,
   quoteIdent,
-} from "./sqlUtils";
+} from "./sqlUtils.js";
 
 function normalizeDirection(dir: unknown, column: string, table: string): OrderDirection {
   if (dir !== "asc" && dir !== "desc") {

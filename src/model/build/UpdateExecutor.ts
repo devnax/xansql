@@ -1,21 +1,23 @@
-import type Model from "../Model";
+import type Model from "../Model.js";
 import {
   findPrimaryKeyColumn,
   getModelDb,
   resolveRelationModel,
-} from "../registry";
-import type { SelectArgs, UpdateArgs, UpdateManyArgs } from "../types";
-import FindExecutor from "./FindExecutor";
-import WhereBuilder from "./WhereBuilder";
+} from "../registry.js";
+import type { SelectArgs, UpdateArgs, UpdateManyArgs } from "../types.js";
+import FindExecutor from "./FindExecutor.js";
+import WhereBuilder from "./WhereBuilder.js";
 import {
   AliasAllocator,
+  SqlParamBag,
   assertColumnExists,
+  chunkValues,
   cleanupFileRefs,
   isManyField,
   isPlainObject,
-  prepareWriteSqlValue,
+  prepareWriteSqlParam,
   quoteIdent,
-} from "./sqlUtils";
+} from "./sqlUtils.js";
 
 class UpdateExecutor {
   constructor(
@@ -28,7 +30,8 @@ class UpdateExecutor {
     const db = getModelDb(this.model);
     const run = () => this.runInternal();
 
-    if (!this.isSubquery && this.args.transaction !== false) {
+    const useTx = !this.isSubquery && (this.args.transaction ?? !db.inTransaction);
+    if (useTx) {
       return db.transaction(run);
     }
     return run();
@@ -77,6 +80,7 @@ class UpdateExecutor {
     }
 
     const setClauses: string[] = [];
+    const setParamBag = new SqlParamBag(engine);
     const manyRelations: Record<string, UpdateManyArgs<any>> = {};
     const uploadedRefs: string[] = [];
     const replacedFileCols: string[] = [];
@@ -104,7 +108,7 @@ class UpdateExecutor {
           replacedFileCols.push(col);
         }
 
-        const sqlVal = await prepareWriteSqlValue(
+        const paramVal = await prepareWriteSqlParam(
           db,
           this.model,
           col,
@@ -112,12 +116,13 @@ class UpdateExecutor {
           val,
           uploadedRefs,
         );
-        setClauses.push(`${quoteIdent(col, engine)} = ${sqlVal}`);
+        const placeholder = setParamBag.add(paramVal);
+        setClauses.push(`${quoteIdent(col, engine)} = ${placeholder}`);
       }
 
       for (const [col, field] of Object.entries(this.model.schema)) {
         if (field.meta.onUpdate && !(col in data)) {
-          const sqlVal = await prepareWriteSqlValue(
+          const paramVal = await prepareWriteSqlParam(
             db,
             this.model,
             col,
@@ -125,7 +130,8 @@ class UpdateExecutor {
             new Date(),
             uploadedRefs,
           );
-          setClauses.push(`${quoteIdent(col, engine)} = ${sqlVal}`);
+          const placeholder = setParamBag.add(paramVal);
+          setClauses.push(`${quoteIdent(col, engine)} = ${placeholder}`);
         }
       }
 
@@ -135,46 +141,53 @@ class UpdateExecutor {
         );
       }
 
-      let oldFileRefs: string[] = [];
-      if (
-        replacedFileCols.length > 0 &&
-        (db.config.file || (typeof window !== "undefined" && db.config.bridge?.basepath))
-      ) {
+      const oldFileRefs: string[] = [];
+      if (replacedFileCols.length > 0 && db.hasFileStorage) {
         const oldSelect: SelectArgs<any> = {};
         for (const c of replacedFileCols) oldSelect[c] = true;
-        const oldRows = await new FindExecutor(
-          {
-            select: oldSelect,
-            where: { [pkCol]: { in: targetIds } },
-            debug: false,
-          },
-          this.model,
-        ).execute();
-        for (const row of oldRows) {
-          for (const c of replacedFileCols) {
-            if (typeof row[c] === "string" && row[c]) {
-              oldFileRefs.push(row[c] as string);
+        for (const idChunk of chunkValues(targetIds)) {
+          const oldRows = await new FindExecutor(
+            {
+              select: oldSelect,
+              where: { [pkCol]: { in: idChunk } },
+              debug: false,
+            },
+            this.model,
+          ).execute();
+          for (const row of oldRows) {
+            for (const c of replacedFileCols) {
+              if (typeof row[c] === "string" && row[c]) {
+                oldFileRefs.push(row[c] as string);
+              }
             }
           }
         }
       }
 
       if (setClauses.length > 0) {
-        const allocator = new AliasAllocator();
-        const alias = allocator.next();
-        const wargs = new WhereBuilder(
-          { [pkCol]: { in: targetIds } },
-          this.model,
-          engine,
-          alias,
-          allocator,
-        );
         const tableRef =
           engine === "mysql"
-            ? `${quoteIdent(this.model.table, engine)} ${alias}`
-            : `${quoteIdent(this.model.table, engine)} AS ${alias}`;
-        const sql = `UPDATE ${tableRef} SET ${setClauses.join(", ")} ${wargs.sql}`.trim();
-        await db.query(sql, this.args.debug);
+            ? `${quoteIdent(this.model.table, engine)} t0`
+            : `${quoteIdent(this.model.table, engine)} AS t0`;
+
+        for (const idChunk of chunkValues(targetIds)) {
+          const allocator = new AliasAllocator();
+          const alias = allocator.next();
+          const chunkBag = new SqlParamBag(engine);
+          for (const v of setParamBag.values) {
+            chunkBag.add(v);
+          }
+          const wargs = new WhereBuilder(
+            { [pkCol]: { in: idChunk } },
+            this.model,
+            engine,
+            alias,
+            allocator,
+            chunkBag,
+          );
+          const sql = `UPDATE ${tableRef} SET ${setClauses.join(", ")} ${wargs.sql}`.trim();
+          await db.query(sql, chunkBag.values, this.args.debug);
+        }
       }
 
       if (oldFileRefs.length > 0) {
@@ -186,21 +199,24 @@ class UpdateExecutor {
         if (!isManyField(field)) continue;
         const targetModel = resolveRelationModel(this.model, field.schema);
         const targetFk = field.columnName;
-        const scopedWhere = (
-          relArgs.where
-            ? { AND: [relArgs.where, { [targetFk]: { in: targetIds } }] }
-            : { [targetFk]: { in: targetIds } }
-        ) as any;
 
-        await new UpdateExecutor(
-          {
-            data: relArgs.data,
-            where: scopedWhere,
-            debug: this.args.debug,
-          },
-          targetModel,
-          true,
-        ).execute();
+        for (const idChunk of chunkValues(targetIds)) {
+          const scopedWhere = (
+            relArgs.where
+              ? { AND: [relArgs.where, { [targetFk]: { in: idChunk } }] }
+              : { [targetFk]: { in: idChunk } }
+          ) as any;
+
+          await new UpdateExecutor(
+            {
+              data: relArgs.data,
+              where: scopedWhere,
+              debug: this.args.debug,
+            },
+            targetModel,
+            true,
+          ).execute();
+        }
       }
     } catch (error) {
       await cleanupFileRefs(db, uploadedRefs);
@@ -211,14 +227,20 @@ class UpdateExecutor {
       return [];
     }
 
-    return new FindExecutor(
-      {
-        select: this.args.select ?? this.buildDefaultSelect(data, this.model),
-        where: { [pkCol]: { in: targetIds } },
-        debug: this.args.debug,
-      },
-      this.model,
-    ).execute();
+    const select = this.args.select ?? this.buildDefaultSelect(data, this.model);
+    const updatedRows: Record<string, unknown>[] = [];
+    for (const idChunk of chunkValues(targetIds)) {
+      const rows = await new FindExecutor(
+        {
+          select,
+          where: { [pkCol]: { in: idChunk } },
+          debug: this.args.debug,
+        },
+        this.model,
+      ).execute();
+      updatedRows.push(...rows);
+    }
+    return updatedRows;
   }
 
   private buildDefaultSelect(

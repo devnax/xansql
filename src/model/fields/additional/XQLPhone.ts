@@ -1,4 +1,4 @@
-import XQLString from "../XQLString";
+import XQLString from "../XQLString.js";
 
 const PHONE_REGEX = /^\+?[0-9]{7,15}$/;
 

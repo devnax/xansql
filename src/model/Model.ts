@@ -1,10 +1,14 @@
-import AggregateExecutor from "./build/AggregateExecutor";
-import CreateExecutor from "./build/CreateExecutor";
-import DeleteExecutor from "./build/DeleteExecutor";
-import FindExecutor from "./build/FindExecutor";
-import UpdateExecutor from "./build/UpdateExecutor";
-import { assertScalarColumn } from "./build/sqlUtils";
-import { findPrimaryKeyColumn } from "./registry";
+import AggregateExecutor from "./build/AggregateExecutor.js";
+import CreateExecutor from "./build/CreateExecutor.js";
+import DeleteExecutor from "./build/DeleteExecutor.js";
+import FindExecutor from "./build/FindExecutor.js";
+import UpdateExecutor from "./build/UpdateExecutor.js";
+import {
+  assertScalarColumn,
+  cleanupFileRefs,
+  uploadBridgeFiles,
+} from "./build/sqlUtils.js";
+import { findPrimaryKeyColumn, getModelDb } from "./registry.js";
 import type {
   AggregateArgs,
   AggregateResult,
@@ -20,7 +24,7 @@ import type {
   Schema,
   UpdateArgs,
   WhereArgs,
-} from "./types";
+} from "./types.js";
 
 abstract class Model {
   abstract schema: Schema;
@@ -29,6 +33,14 @@ abstract class Model {
   async find<const T extends FindArgs<this["schema"]> = {}>(
     args?: T,
   ): Promise<FindResult<this["schema"], T>[]> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      return db.callBridge<FindResult<this["schema"], T>[]>(
+        this.table,
+        "find",
+        args ?? {},
+      );
+    }
     return (await new FindExecutor(
       (args ?? {}) as FindArgs<any>,
       this,
@@ -38,6 +50,14 @@ abstract class Model {
   async findOne<const T extends FindOneArgs<this["schema"]> = {}>(
     args?: T,
   ): Promise<FindResult<this["schema"], T> | null> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      return db.callBridge<FindResult<this["schema"], T> | null>(
+        this.table,
+        "findOne",
+        args ?? {},
+      );
+    }
     const results = await this.find({
       ...(args ?? {}),
       limit: {
@@ -52,6 +72,14 @@ abstract class Model {
     id: number | string,
     args?: T,
   ): Promise<FindResult<this["schema"], T> | null> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      return db.callBridge<FindResult<this["schema"], T> | null>(
+        this.table,
+        "findById",
+        { id, options: args },
+      );
+    }
     const pkCol = findPrimaryKeyColumn(this);
     return this.findOne({
       ...(args ?? {}),
@@ -65,6 +93,14 @@ abstract class Model {
   async aggregate<const T extends AggregateArgs<this["schema"]>>(
     args: T,
   ): Promise<AggregateResult<this["schema"], T>[]> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      return db.callBridge<AggregateResult<this["schema"], T>[]>(
+        this.table,
+        "aggregate",
+        args,
+      );
+    }
     return (await new AggregateExecutor(
       args as AggregateArgs<any>,
       this,
@@ -74,6 +110,14 @@ abstract class Model {
   async paginate<const T extends PaginateArgs<this["schema"]>>(
     args: T,
   ): Promise<PaginateResult<this["schema"], T>> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      return db.callBridge<PaginateResult<this["schema"], T>>(
+        this.table,
+        "paginate",
+        args,
+      );
+    }
     const page = Math.max(1, args.page);
     const perpage = args.perpage ?? 20;
     const skip = (page - 1) * perpage;
@@ -97,6 +141,10 @@ abstract class Model {
     where?: WhereArgs<this["schema"]>,
     debug?: boolean,
   ): Promise<boolean> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      return db.callBridge<boolean>(this.table, "exists", { where, debug });
+    }
     return (await this.count(where, debug)) > 0;
   }
 
@@ -104,6 +152,10 @@ abstract class Model {
     where?: WhereArgs<this["schema"]>,
     debug?: boolean,
   ): Promise<number> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      return db.callBridge<number>(this.table, "count", { where, debug });
+    }
     const pkCol = findPrimaryKeyColumn(this);
     const res = await this.aggregate({
       where,
@@ -121,7 +173,7 @@ abstract class Model {
     column: ScalarKeys<this["schema"]>,
     where?: WhereArgs<this["schema"]>,
     debug?: boolean,
-  ): Promise<number> {
+  ): Promise<number | null> {
     assertScalarColumn(this, column, fn);
     const res = await this.aggregate({
       where,
@@ -131,14 +183,24 @@ abstract class Model {
       debug,
     });
     const key = `${fn}_${column}`;
-    return res.length ? Number((res[0] as Record<string, unknown>)[key] ?? 0) : 0;
+    if (!res.length) return null;
+    const val = (res[0] as Record<string, unknown>)[key];
+    return val === null || val === undefined ? null : Number(val);
   }
 
   async min(
     column: ScalarKeys<this["schema"]>,
     where?: WhereArgs<this["schema"]>,
     debug?: boolean,
-  ): Promise<number> {
+  ): Promise<number | null> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      return db.callBridge<number | null>(this.table, "min", {
+        column,
+        where,
+        debug,
+      });
+    }
     return this.runColumnAggregate("min", column, where, debug);
   }
 
@@ -146,7 +208,15 @@ abstract class Model {
     column: ScalarKeys<this["schema"]>,
     where?: WhereArgs<this["schema"]>,
     debug?: boolean,
-  ): Promise<number> {
+  ): Promise<number | null> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      return db.callBridge<number | null>(this.table, "max", {
+        column,
+        where,
+        debug,
+      });
+    }
     return this.runColumnAggregate("max", column, where, debug);
   }
 
@@ -154,7 +224,15 @@ abstract class Model {
     column: ScalarKeys<this["schema"]>,
     where?: WhereArgs<this["schema"]>,
     debug?: boolean,
-  ): Promise<number> {
+  ): Promise<number | null> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      return db.callBridge<number | null>(this.table, "sum", {
+        column,
+        where,
+        debug,
+      });
+    }
     return this.runColumnAggregate("sum", column, where, debug);
   }
 
@@ -162,13 +240,42 @@ abstract class Model {
     column: ScalarKeys<this["schema"]>,
     where?: WhereArgs<this["schema"]>,
     debug?: boolean,
-  ): Promise<number> {
+  ): Promise<number | null> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      return db.callBridge<number | null>(this.table, "avg", {
+        column,
+        where,
+        debug,
+      });
+    }
     return this.runColumnAggregate("avg", column, where, debug);
   }
 
   async create<const T extends CreateArgs<this["schema"]>>(
     args: T,
   ): Promise<FindResult<this["schema"], T>[]> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      const uploadedRefs: string[] = [];
+      try {
+        const preparedData = await uploadBridgeFiles(
+          db,
+          this,
+          args.data,
+          "create",
+          uploadedRefs,
+        );
+        return await db.callBridge<FindResult<this["schema"], T>[]>(
+          this.table,
+          "create",
+          { ...args, data: preparedData },
+        );
+      } catch (error) {
+        await cleanupFileRefs(db, uploadedRefs);
+        throw error;
+      }
+    }
     return (await new CreateExecutor(
       args as CreateArgs<any>,
       this,
@@ -178,6 +285,27 @@ abstract class Model {
   async update<const T extends UpdateArgs<this["schema"]>>(
     args: T,
   ): Promise<FindResult<this["schema"], T>[]> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      const uploadedRefs: string[] = [];
+      try {
+        const preparedData = await uploadBridgeFiles(
+          db,
+          this,
+          args.data,
+          "update",
+          uploadedRefs,
+        );
+        return await db.callBridge<FindResult<this["schema"], T>[]>(
+          this.table,
+          "update",
+          { ...args, data: preparedData },
+        );
+      } catch (error) {
+        await cleanupFileRefs(db, uploadedRefs);
+        throw error;
+      }
+    }
     return (await new UpdateExecutor(
       args as UpdateArgs<any>,
       this,
@@ -187,6 +315,14 @@ abstract class Model {
   async delete<const T extends DeleteArgs<this["schema"]>>(
     args: T,
   ): Promise<FindResult<this["schema"], T>[]> {
+    const db = getModelDb(this);
+    if (db.isBridgeClient) {
+      return db.callBridge<FindResult<this["schema"], T>[]>(
+        this.table,
+        "delete",
+        args,
+      );
+    }
     return (await new DeleteExecutor(
       args as DeleteArgs<any>,
       this,

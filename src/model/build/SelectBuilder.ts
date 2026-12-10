@@ -1,7 +1,7 @@
-import type { DialectEngine } from "../../dialect/types";
-import type Model from "../Model";
-import { findPrimaryKeyColumn } from "../registry";
-import type { SelectArgs } from "../types";
+import type { DialectEngine } from "../../dialect/types.js";
+import type Model from "../Model.js";
+import { findPrimaryKeyColumn } from "../registry.js";
+import type { SelectArgs } from "../types.js";
 import {
   assertColumnExists,
   getScalarColumns,
@@ -9,7 +9,7 @@ import {
   isOneField,
   isPlainObject,
   quoteIdent,
-} from "./sqlUtils";
+} from "./sqlUtils.js";
 
 class SelectBuilder {
   readonly sqlColumns: string[] = [];

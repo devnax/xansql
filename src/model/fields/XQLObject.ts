@@ -1,4 +1,4 @@
-import XQLField, { isPlainObject, SUBSCRIBE } from "./XQLField";
+import XQLField, { isPlainObject, SUBSCRIBE } from "./XQLField.js";
 
 export type XQLObjectShape = Record<string, XQLField<any>>;
 

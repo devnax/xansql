@@ -1,4 +1,4 @@
-import XQLString from "../XQLString";
+import XQLString from "../XQLString.js";
 
 const NAME_REGEX = /^[a-zA-Z\s'-]+$/;
 

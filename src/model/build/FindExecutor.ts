@@ -1,37 +1,32 @@
-import type { DialectEngine, DialectRow } from "../../dialect/types";
-import type Model from "../Model";
+import type { DialectEngine, DialectRow } from "../../dialect/types.js";
+import type Model from "../Model.js";
 import {
   findPrimaryKeyColumn,
   getModelDb,
   resolveRelationModel,
-} from "../registry";
-import type { FindArgs } from "../types";
-import LimitBuilder from "./LimitBuilder";
-import OrderBuilder from "./OrderBuilder";
-import SelectBuilder from "./SelectBuilder";
-import WhereBuilder from "./WhereBuilder";
+} from "../registry.js";
+import type { FindArgs } from "../types.js";
+import LimitBuilder from "./LimitBuilder.js";
+import OrderBuilder from "./OrderBuilder.js";
+import SelectBuilder from "./SelectBuilder.js";
+import WhereBuilder from "./WhereBuilder.js";
 import {
   AliasAllocator,
+  SqlParamBag,
   assertScalarColumn,
-  formatSqlValue,
+  chunkValues,
   isManyField,
   isOneField,
+  isPlainObject,
+  normalizeSqlParamValue,
   parseSqlValue,
   quoteIdent,
-} from "./sqlUtils";
+} from "./sqlUtils.js";
 
 type SubQueryInfo = {
   column: string;
   ins: unknown[];
 };
-
-function chunkValues<T>(items: T[], size = 500): T[][] {
-  const chunks: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    chunks.push(items.slice(i, i + size));
-  }
-  return chunks;
-}
 
 class FindExecutor {
   constructor(
@@ -45,6 +40,7 @@ class FindExecutor {
     const engine = db.config.dialect.engine;
     const allocator = new AliasAllocator();
     const alias = allocator.next();
+    const paramBag = new SqlParamBag(engine);
 
     const sargs = new SelectBuilder(this.args.select, this.model, engine);
     const wargs = new WhereBuilder(
@@ -53,6 +49,7 @@ class FindExecutor {
       engine,
       alias,
       allocator,
+      paramBag,
     );
     const oargs = new OrderBuilder(
       this.args.order,
@@ -67,6 +64,16 @@ class FindExecutor {
     const distinctCols = Array.isArray(distinctArg) ? [...distinctArg] : [];
     for (const col of distinctCols) {
       assertScalarColumn(this.model, col, "distinct");
+    }
+
+    // Ensure scalar/one-FK columns referenced by ORDER BY exist in inner SELECT when using ROW_NUMBER() distinct wrapping
+    if (distinctCols.length > 0 && isPlainObject(this.args.order)) {
+      for (const col of Object.keys(this.args.order)) {
+        const field = this.model.schema[col];
+        if (field && !isManyField(field) && !sargs.sqlColumns.includes(col)) {
+          sargs.sqlColumns.push(col);
+        }
+      }
     }
 
     const groupCols = Array.isArray(this.args.group) ? [...this.args.group] : [];
@@ -84,11 +91,15 @@ class FindExecutor {
       if (uniqueIns.length === 0) {
         return [];
       }
-      const formattedIns = uniqueIns
-        .map((v) => formatSqlValue(field, v, engine, subInfo.column))
+      const placeholders = uniqueIns
+        .map((v) =>
+          paramBag.add(
+            normalizeSqlParamValue(field, v, engine, subInfo.column),
+          ),
+        )
         .join(", ");
       wargs.parts.push(
-        `${alias}.${quoteIdent(subInfo.column, engine)} IN (${formattedIns})`,
+        `${alias}.${quoteIdent(subInfo.column, engine)} IN (${placeholders})`,
       );
       if (distinctCols.length > 0 && !distinctCols.includes(subInfo.column)) {
         distinctCols.push(subInfo.column);
@@ -108,7 +119,11 @@ class FindExecutor {
       subInfo,
     });
 
-    const queryResult = await db.query<DialectRow>(sql, this.args.debug);
+    const queryResult = await db.query<DialectRow>(
+      sql,
+      paramBag.values,
+      this.args.debug,
+    );
     const rows = queryResult.results;
     if (rows.length === 0) {
       return [];

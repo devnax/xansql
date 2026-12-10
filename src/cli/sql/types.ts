@@ -1,5 +1,5 @@
-import type { XQLFieldKind } from "../../model/fields/XQLField";
-import type { ReferentialAction } from "../../model/fields/XQLOne";
+import type { XQLFieldKind } from "../../model/fields/XQLField.js";
+import type { ReferentialAction } from "../../model/fields/XQLOne.js";
 
 export type ForeignKeyReference = {
   table: string;

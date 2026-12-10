@@ -1,4 +1,4 @@
-import XQLField, { SUBSCRIBE } from "./XQLField";
+import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLEnum<T extends readonly string[]> extends XQLField<T[number]> {
   constructor(public readonly values: T) {

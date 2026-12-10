@@ -1,5 +1,5 @@
-import { SUBSCRIBE } from "../XQLField";
-import XQLString from "../XQLString";
+import { SUBSCRIBE } from "../XQLField.js";
+import XQLString from "../XQLString.js";
 
 class XQLUrl extends XQLString {
   constructor() {

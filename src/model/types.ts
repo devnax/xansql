@@ -1,8 +1,8 @@
-import type Model from "./Model";
-import type XQLField from "./fields/XQLField";
-import type XQLID from "./fields/XQLID";
-import type XQLMany from "./fields/XQLMany";
-import type XQLOne from "./fields/XQLOne";
+import type Model from "./Model.js";
+import type XQLField from "./fields/XQLField.js";
+import type XQLID from "./fields/XQLID.js";
+import type XQLMany from "./fields/XQLMany.js";
+import type XQLOne from "./fields/XQLOne.js";
 
 export type ModelConstructor = new () => Model;
 export type RelationConstructor<M = any> = new (...args: any[]) => M;
@@ -292,7 +292,7 @@ export type AggregateResult<
             ? `${Fn}_${Col}`
             : never;
         }[keyof T["select"][Col] & string]
-      : never]: number;
+      : never]: number | null;
   }
 >;
 

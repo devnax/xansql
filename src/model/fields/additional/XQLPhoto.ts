@@ -1,4 +1,4 @@
-import XQLFile from "../XQLFile";
+import XQLFile from "../XQLFile.js";
 
 class XQLPhoto extends XQLFile {
   constructor(maxSizeBytes = 2 * 1024 * 1024) {

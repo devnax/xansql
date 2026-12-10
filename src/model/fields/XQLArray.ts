@@ -1,4 +1,4 @@
-import XQLField, { SUBSCRIBE } from "./XQLField";
+import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLArray<T extends XQLField<any>> extends XQLField<T["_valueType"][]> {
   constructor(public readonly item: T) {

@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { resolveDatabases } from "../discovery";
-import { ensureDir, toSnakePlural } from "../utils/fs";
-import { buildModelTemplate } from "../utils/templates";
-import { chalk, formatDbTag, pc } from "../utils/ui";
+import { resolveDatabases } from "../discovery.js";
+import { ensureDir, formatDisplayPath, toSnakePlural } from "../utils/fs.js";
+import { buildModelTemplate } from "../utils/templates.js";
+import { chalk, formatDbTag, pc } from "../utils/ui.js";
 
 export async function runMakeModel(
   rootDir: string,
@@ -27,12 +27,13 @@ export async function runMakeModel(
   ensureDir(schemasDir);
 
   const filePath = path.join(schemasDir, `${className}.ts`);
+  const displayPath = formatDisplayPath(filePath);
   if (fs.existsSync(filePath)) {
-    throw new Error(`Model file already exists: ${filePath}`);
+    throw new Error(`Model file already exists: ${displayPath}`);
   }
 
   fs.writeFileSync(filePath, buildModelTemplate(className, tableName), "utf8");
   console.log(
-    `${formatDbTag(name)} ${chalk.green("Created")} ${pc.dim(filePath)}`,
+    `${formatDbTag(name)} ${chalk.green("Created")} ${pc.dim(displayPath)}`,
   );
 }

@@ -1,7 +1,7 @@
-import type Xansql from "../Xansql";
-import type Model from "./Model";
-import type XQLField from "./fields/XQLField";
-import type { RelationConstructor } from "./types";
+import type Xansql from "../Xansql.js";
+import type Model from "./Model.js";
+import type XQLField from "./fields/XQLField.js";
+import type { RelationConstructor } from "./types.js";
 
 const MODEL_DB = new WeakMap<Model, Xansql>();
 

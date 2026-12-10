@@ -1,11 +1,11 @@
-import type { DialectEngine } from "../../dialect/types";
-import type Model from "../Model";
-import type { LimitArgs } from "../types";
+import type { DialectEngine } from "../../dialect/types.js";
+import type Model from "../Model.js";
+import type { LimitArgs } from "../types.js";
 import {
   assertColumnExists,
   isManyField,
   isPlainObject,
-} from "./sqlUtils";
+} from "./sqlUtils.js";
 
 class LimitBuilder {
   readonly take: number;

@@ -1,5 +1,5 @@
-import type { RelationConstructor } from "../types";
-import XQLField from "./XQLField";
+import type { RelationConstructor } from "../types.js";
+import XQLField from "./XQLField.js";
 
 class XQLMany<M = any, K extends string = string> extends XQLField<number> {
   declare readonly _relationModel?: M;

@@ -1,8 +1,8 @@
-import { resolveDatabases } from "../discovery";
-import { loadDatabase } from "../loader";
-import { escapeSqlString, quoteIdent } from "../sql/dialectTypes";
-import { generatePushSql } from "../sql/snapshot";
-import { chalk, formatDbTag, pc, withSpinner } from "../utils/ui";
+import { resolveDatabases } from "../discovery.js";
+import { loadDatabase } from "../loader.js";
+import { escapeSqlString, quoteIdent } from "../sql/dialectTypes.js";
+import { generatePushSql } from "../sql/snapshot.js";
+import { chalk, formatDbTag, pc, withSpinner } from "../utils/ui.js";
 
 type LoadedDb = Awaited<ReturnType<typeof loadDatabase>>["db"];
 
@@ -60,30 +60,34 @@ export async function runPush(
 
   for (const name of targets) {
     const { db } = await loadDatabase(rootDir, name);
-    const engine = db.config.dialect.engine;
-    if (db.models.size === 0) {
-      console.log(`${formatDbTag(name)} ${pc.yellow("No models registered on db.")}`);
-      continue;
-    }
+    try {
+      const engine = db.config.dialect.engine;
+      if (db.models.size === 0) {
+        console.log(`${formatDbTag(name)} ${pc.yellow("No models registered on db.")}`);
+        continue;
+      }
 
-    const statements = await withSpinner(
-      `Pushing schema for ${chalk.bold(name)}...`,
-      async () => {
-        const existingTables = await getExistingTableColumns(db);
-        const sqls = generatePushSql(
-          db.models,
-          engine,
-          db.config.tablePrefix,
-          existingTables,
-        );
-        for (const sql of sqls) {
-          await db.query(sql);
-        }
-        return sqls;
-      },
-      (sqls) =>
-        `${formatDbTag(name)} ${chalk.green(`Pushed ${db.models.size} model(s)`)} ${pc.dim(`(${sqls.length} SQL statement(s))`)}`,
-    );
-    void statements;
+      const statements = await withSpinner(
+        `Pushing schema for ${chalk.bold(name)}...`,
+        async () => {
+          const existingTables = await getExistingTableColumns(db);
+          const sqls = generatePushSql(
+            db.models,
+            engine,
+            db.config.tablePrefix,
+            existingTables,
+          );
+          for (const sql of sqls) {
+            await db.query(sql);
+          }
+          return sqls;
+        },
+        (sqls) =>
+          `${formatDbTag(name)} ${chalk.green(`Pushed ${db.models.size} model(s)`)} ${pc.dim(`(${sqls.length} SQL statement(s))`)}`,
+      );
+      void statements;
+    } finally {
+      await db.close();
+    }
   }
 }
