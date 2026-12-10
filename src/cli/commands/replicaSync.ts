@@ -1,6 +1,6 @@
 import { resolveDatabases } from "../discovery.js";
 import { loadDatabase } from "../loader.js";
-import { chalk, formatDbTag, pc, withSpinner } from "../utils/ui.js";
+import { formatDbTag, pc, withSpinner } from "../utils/ui.js";
 
 export async function runReplicaSync(
   rootDir: string,
@@ -22,14 +22,14 @@ export async function runReplicaSync(
       }
 
       const summary = await withSpinner(
-        `Syncing ${db.replicaCount} replica(s) for ${chalk.bold(name)}...`,
+        `Syncing ${db.replicaCount} replica(s) for ${pc.bold(name)}...`,
         () =>
           db.syncReplicas({
             force: options.force,
             index: options.replica,
           }),
         (res) =>
-          `${formatDbTag(name)} ${chalk.green(`Synced ${res.synced} replica(s)`)}` +
+          `${formatDbTag(name)} ${pc.green(`Synced ${res.synced} replica(s)`)}` +
           (res.skipped > 0 ? ` ${pc.dim(`(skipped ${res.skipped})`)}` : "") +
           (res.rows > 0
             ? ` ${pc.dim(`(${res.tables} table(s), ${res.rows} row(s))`)}`

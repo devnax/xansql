@@ -1,3 +1,4 @@
+import { XansqlError, formatFieldLabel } from "../../../XansqlError.js";
 import { SUBSCRIBE } from "../XQLField.js";
 import XQLString from "../XQLString.js";
 
@@ -12,7 +13,10 @@ class XQLIP extends XQLString {
     this.min(7).max(45);
     this[SUBSCRIBE]("ip", (val, field) => {
       if (!IPV4_REGEX.test(val) && !IPV6_REGEX.test(val)) {
-        throw new Error(`${field ?? "Value"} must be a valid IP address`);
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be a valid IP address.`,
+          { code: "INVALID_FORMAT", field },
+        );
       }
     });
   }

@@ -1,3 +1,4 @@
+import { XansqlError, formatFieldLabel } from "../../XansqlError.js";
 import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLID extends XQLField<number> {
@@ -8,7 +9,10 @@ class XQLID extends XQLField<number> {
     this.meta.primary = true;
     this[SUBSCRIBE]("type", (val, field) => {
       if (typeof val !== "number" || !Number.isInteger(val) || val < 1) {
-        throw new Error(`${field ?? "ID"} must be a positive integer`);
+        throw new XansqlError(
+          `${formatFieldLabel(field, "ID")} must be a positive integer.`,
+          { code: "INVALID_TYPE", field },
+        );
       }
     });
   }

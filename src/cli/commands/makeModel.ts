@@ -3,7 +3,7 @@ import path from "node:path";
 import { resolveDatabases } from "../discovery.js";
 import { ensureDir, formatDisplayPath, toSnakePlural } from "../utils/fs.js";
 import { buildModelTemplate } from "../utils/templates.js";
-import { chalk, formatDbTag, pc } from "../utils/ui.js";
+import { formatDbTag, pc } from "../utils/ui.js";
 
 export async function runMakeModel(
   rootDir: string,
@@ -34,6 +34,6 @@ export async function runMakeModel(
 
   fs.writeFileSync(filePath, buildModelTemplate(className, tableName), "utf8");
   console.log(
-    `${formatDbTag(name)} ${chalk.green("Created")} ${pc.dim(displayPath)}`,
+    `${formatDbTag(name)} ${pc.green("Created")} ${pc.dim(displayPath)}`,
   );
 }

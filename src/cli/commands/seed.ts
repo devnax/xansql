@@ -3,7 +3,7 @@ import path from "node:path";
 import { resolveDatabases } from "../discovery.js";
 import { importModule, loadDatabase } from "../loader.js";
 import { getSeedsDir } from "../utils/fs.js";
-import { chalk, formatDbTag, pc, withSpinner } from "../utils/ui.js";
+import { formatDbTag, pc, withSpinner } from "../utils/ui.js";
 
 export async function runSeed(
   rootDir: string,
@@ -41,7 +41,7 @@ export async function runSeed(
               await mod.default(db);
             }
           },
-          `${formatDbTag(name)} ${chalk.green("Seeded")} ${pc.dim(file)}`,
+          `${formatDbTag(name)} ${pc.green("Seeded")} ${pc.dim(file)}`,
         );
       }
     } finally {

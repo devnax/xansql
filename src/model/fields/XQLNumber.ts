@@ -1,3 +1,8 @@
+import {
+  XansqlError,
+  formatFieldLabel,
+  getValueTypeLabel,
+} from "../../XansqlError.js";
 import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLNumber extends XQLField<number> {
@@ -5,7 +10,10 @@ class XQLNumber extends XQLField<number> {
     super("number");
     this[SUBSCRIBE]("type", (val, field) => {
       if (typeof val !== "number" || Number.isNaN(val)) {
-        throw new Error(`${field ?? "Value"} must be a valid number`);
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be a valid number (received ${getValueTypeLabel(val)}).`,
+          { code: "INVALID_TYPE", field },
+        );
       }
     });
   }
@@ -14,7 +22,10 @@ class XQLNumber extends XQLField<number> {
     this.meta.numericMode = "int";
     this[SUBSCRIBE]("int", (val, field) => {
       if (!Number.isInteger(val)) {
-        throw new Error(`${field ?? "Value"} must be an integer`);
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be an integer.`,
+          { code: "INVALID_TYPE", field },
+        );
       }
     });
     return this;
@@ -35,7 +46,10 @@ class XQLNumber extends XQLField<number> {
   min(value: number) {
     this[SUBSCRIBE]("min", (val, field) => {
       if (val < value) {
-        throw new Error(`${field ?? "Value"} must be at least ${value}`);
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be at least ${value}.`,
+          { code: "INVALID_RANGE", field },
+        );
       }
     });
     return this;
@@ -44,7 +58,10 @@ class XQLNumber extends XQLField<number> {
   max(value: number) {
     this[SUBSCRIBE]("max", (val, field) => {
       if (val > value) {
-        throw new Error(`${field ?? "Value"} must be at most ${value}`);
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be at most ${value}.`,
+          { code: "INVALID_RANGE", field },
+        );
       }
     });
     return this;

@@ -1,5 +1,9 @@
 import { XQL } from "xansql";
-import db, { PostModel, UserMetaModel, UserModel } from "../../xansql/main/index";
+import db, {
+  PostModel,
+  UserMetaModel,
+  UserModel,
+} from "../../xansql/main/index";
 
 export type FeatureCategory =
   | "CRUD"
@@ -168,7 +172,7 @@ export const FEATURE_TESTS: FeatureTest[] = [
       const s = uniqueSuffix();
       return UserModel.create({
         data: {
-          name: `Single User ${s.slice(-4)}`,
+          name: "Single User",
           email: `single-${s}@xansql.dev`,
         },
       });
@@ -417,8 +421,7 @@ const orphanPosts = await PostModel.count({ author: u.id });`,
     id: "where-logical",
     category: "Where & Logic",
     title: "Logical Combinators (AND, OR, NOT)",
-    description:
-      "Combines OR array branches with NOT condition.",
+    description: "Combines OR array branches with NOT condition.",
     code: `await UserModel.find({
   where: {
     OR: [{ role: "admin" }, { active: false }],
@@ -574,15 +577,17 @@ const adminPosts = await PostModel.find({
   PostModel.min("views", { views: { lt: -999 } }), // null
 ]);`,
     run: async () => {
-      const [count, hasAdmin, min, max, sum, avg, emptyMin] = await Promise.all([
-        PostModel.count(),
-        UserModel.exists({ role: "admin" }),
-        PostModel.min("views"),
-        PostModel.max("views"),
-        PostModel.sum("views"),
-        PostModel.avg("views"),
-        PostModel.min("views", { views: { lt: -999 } }),
-      ]);
+      const [count, hasAdmin, min, max, sum, avg, emptyMin] = await Promise.all(
+        [
+          PostModel.count(),
+          UserModel.exists({ role: "admin" }),
+          PostModel.min("views"),
+          PostModel.max("views"),
+          PostModel.sum("views"),
+          PostModel.avg("views"),
+          PostModel.min("views", { views: { lt: -999 } }),
+        ],
+      );
       return { count, hasAdmin, min, max, sum, avg, emptyMin };
     },
   },
@@ -693,20 +698,28 @@ XQL.object({ tags: XQL.array(XQL.string()).min(1) }).validate({ tags: ["x"] });`
     run: async (ctx) => {
       const file =
         ctx.selectedFile ??
-        new File([`Xansql playground sample @ ${new Date().toISOString()}`], "sample.txt", {
-          type: "text/plain",
-        });
+        new File(
+          [`Xansql playground sample @ ${new Date().toISOString()}`],
+          "sample.txt",
+          {
+            type: "text/plain",
+          },
+        );
       const id = await db.uploadFile(file);
       ctx.setUploadedFileId(id);
-      return { uploadedId: id, name: file.name, size: file.size, type: file.type };
+      return {
+        uploadedId: id,
+        name: file.name,
+        size: file.size,
+        type: file.type,
+      };
     },
   },
   {
     id: "file-delete",
     category: "Files & Storage",
     title: "db.deleteFile() — Remove Uploaded File",
-    description:
-      "Deletes the last uploaded file ID from disk storage.",
+    description: "Deletes the last uploaded file ID from disk storage.",
     code: `await db.deleteFile(uploadedFileId);`,
     run: async (ctx) => {
       if (!ctx.uploadedFileId) {
@@ -805,7 +818,10 @@ await PostModel.delete({ where: { id: post.id } });`,
 const fromPrimary = await UserModel.find({ limit: { take: 2 }, primary: true });`,
     run: async () => {
       const [fromReplica, fromPrimary] = await Promise.all([
-        UserModel.find({ select: { id: true, name: true }, limit: { take: 2 } }),
+        UserModel.find({
+          select: { id: true, name: true },
+          limit: { take: 2 },
+        }),
         UserModel.find({
           select: { id: true, name: true },
           limit: { take: 2 },

@@ -1,3 +1,4 @@
+import { XansqlError, formatFieldLabel } from "../../XansqlError.js";
 import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLDate extends XQLField<Date> {
@@ -5,7 +6,10 @@ class XQLDate extends XQLField<Date> {
     super("date");
     this[SUBSCRIBE]("type", (val, field) => {
       if (!(val instanceof Date) || Number.isNaN(val.getTime())) {
-        throw new Error(`${field ?? "Value"} must be a valid Date`);
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be a valid Date.`,
+          { code: "INVALID_TYPE", field },
+        );
       }
     });
   }
@@ -23,8 +27,9 @@ class XQLDate extends XQLField<Date> {
   min(date: Date) {
     this[SUBSCRIBE]("min", (val, field) => {
       if (val.getTime() < date.getTime()) {
-        throw new Error(
-          `${field ?? "Value"} must be on or after ${date.toISOString()}`,
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be on or after ${date.toISOString()}.`,
+          { code: "INVALID_RANGE", field },
         );
       }
     });
@@ -34,8 +39,9 @@ class XQLDate extends XQLField<Date> {
   max(date: Date) {
     this[SUBSCRIBE]("max", (val, field) => {
       if (val.getTime() > date.getTime()) {
-        throw new Error(
-          `${field ?? "Value"} must be on or before ${date.toISOString()}`,
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be on or before ${date.toISOString()}.`,
+          { code: "INVALID_RANGE", field },
         );
       }
     });

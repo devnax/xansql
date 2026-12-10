@@ -1,4 +1,5 @@
 import type { DialectEngine, DialectRow } from "../../dialect/types.js";
+import { TRANSFORM } from "../fields/XQLField.js";
 import type Model from "../Model.js";
 import {
   findPrimaryKeyColumn,
@@ -27,6 +28,8 @@ type SubQueryInfo = {
   column: string;
   ins: unknown[];
 };
+
+const SUBQUERY_FK = Symbol("subqueryFk");
 
 class FindExecutor {
   constructor(
@@ -129,6 +132,14 @@ class FindExecutor {
     }
 
     this.parseRowValues(rows);
+    if (
+      subInfo &&
+      Object.prototype.hasOwnProperty.call(sargs.relations, subInfo.column)
+    ) {
+      for (const row of rows) {
+        (row as any)[SUBQUERY_FK] = row[subInfo.column];
+      }
+    }
     await this.hydrateRelations(rows, sargs, oargs, largs);
 
     for (const row of rows) {
@@ -140,7 +151,32 @@ class FindExecutor {
       }
     }
 
+    if (this.args.transform !== false) {
+      this.applyFieldTransforms(rows, sargs.requestedColumns, subInfo?.column);
+    }
+
     return rows;
+  }
+
+  private applyFieldTransforms(
+    rows: DialectRow[],
+    requestedColumns: Set<string>,
+    skipColumn?: string,
+  ): void {
+    for (const row of rows) {
+      for (const col of requestedColumns) {
+        if (col === skipColumn) continue;
+        if (!Object.prototype.hasOwnProperty.call(row, col)) continue;
+        const field = this.model.schema[col];
+        if (!field || isManyField(field) || isOneField(field)) continue;
+        const nextVal = field[TRANSFORM](row[col], row);
+        if (nextVal === undefined) {
+          delete row[col];
+        } else {
+          row[col] = nextVal;
+        }
+      }
+    }
   }
 
   private buildSelectSql(params: {
@@ -239,6 +275,7 @@ class FindExecutor {
         limit: largs.relationLimits[col],
         debug: this.args.debug,
         primary: this.args.primary,
+        transform: this.args.transform,
       };
 
       if (isManyField(field)) {
@@ -267,10 +304,27 @@ class FindExecutor {
             ins: idChunk,
           }).execute();
 
+          const fkField =
+            this.args.transform !== false && fkExplicitlySelected
+              ? targetModel.schema[targetFk]
+              : undefined;
           for (const child of childRows) {
-            const parentKey = child[targetFk];
+            const hasSubFk = SUBQUERY_FK in child;
+            const parentKey = hasSubFk
+              ? (child as any)[SUBQUERY_FK]
+              : child[targetFk];
+            if (hasSubFk) {
+              delete (child as any)[SUBQUERY_FK];
+            }
             if (!fkExplicitlySelected) {
               delete child[targetFk];
+            } else if (fkField && !isManyField(fkField) && !isOneField(fkField)) {
+              const nextFk = fkField[TRANSFORM](parentKey, child);
+              if (nextFk === undefined) {
+                delete child[targetFk];
+              } else {
+                child[targetFk] = nextFk;
+              }
             }
             const bucket = grouped.get(parentKey);
             if (bucket) {
@@ -307,10 +361,21 @@ class FindExecutor {
               ins: idChunk,
             }).execute();
 
+            const pkField =
+              this.args.transform !== false && pkExplicitlySelected
+                ? targetModel.schema[targetPk]
+                : undefined;
             for (const relRow of relatedRows) {
               const pkVal = relRow[targetPk];
               if (!pkExplicitlySelected) {
                 delete relRow[targetPk];
+              } else if (pkField && !isManyField(pkField) && !isOneField(pkField)) {
+                const nextPk = pkField[TRANSFORM](pkVal, relRow);
+                if (nextPk === undefined) {
+                  delete relRow[targetPk];
+                } else {
+                  relRow[targetPk] = nextPk;
+                }
               }
               byId.set(pkVal, relRow);
             }

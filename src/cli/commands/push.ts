@@ -2,7 +2,7 @@ import { resolveDatabases } from "../discovery.js";
 import { loadDatabase } from "../loader.js";
 import { escapeSqlString, quoteIdent } from "../sql/dialectTypes.js";
 import { generatePushSql } from "../sql/snapshot.js";
-import { chalk, formatDbTag, pc, withSpinner } from "../utils/ui.js";
+import { formatDbTag, pc, withSpinner } from "../utils/ui.js";
 
 type LoadedDb = Awaited<ReturnType<typeof loadDatabase>>["db"];
 
@@ -68,7 +68,7 @@ export async function runPush(
       }
 
       const statements = await withSpinner(
-        `Pushing schema for ${chalk.bold(name)}...`,
+        `Pushing schema for ${pc.bold(name)}...`,
         async () => {
           const existingTables = await getExistingTableColumns(db);
           const sqls = generatePushSql(
@@ -83,7 +83,7 @@ export async function runPush(
           return sqls;
         },
         (sqls) =>
-          `${formatDbTag(name)} ${chalk.green(`Pushed ${db.models.size} model(s)`)} ${pc.dim(`(${sqls.length} SQL statement(s))`)}`,
+          `${formatDbTag(name)} ${pc.green(`Pushed ${db.models.size} model(s)`)} ${pc.dim(`(${sqls.length} SQL statement(s))`)}`,
       );
       void statements;
     } finally {

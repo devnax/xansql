@@ -7,10 +7,12 @@ import { createJiti } from "jiti";
 import Xansql, {
   Model,
   XQL,
+  XansqlError,
   type Dialect,
   type DialectResult,
 } from "../src/index";
 import {
+  deserializeBridgeError,
   deserializeBridgePayload,
   serializeBridgePayload,
 } from "../src/bridge";
@@ -649,5 +651,208 @@ describe("Security & Correctness", () => {
 
     await freshDb.close();
     await db.close();
+  });
+
+  it("throws matching validation and server errors on client bridge and server", async () => {
+    class StrictUserSchema extends Model {
+      table = "strict_users";
+      schema = {
+        id: XQL.id(),
+        name: XQL.name(),
+        email: XQL.email().unique(),
+        role: XQL.enum(["admin", "viewer"] as const).default("viewer"),
+      };
+    }
+
+    const serverDb = new Xansql({
+      dialect: SqliteDialect(":memory:"),
+      bridge: { basepath: "/xansql", engine: "sqlite" },
+    });
+    const ServerUser = serverDb.model(StrictUserSchema);
+    for (const sql of generatePushSql(serverDb.models, "sqlite")) {
+      await serverDb.query(sql);
+    }
+
+    const jiti = createJiti(import.meta.url);
+    const { default: httpsealCrypto } = (await jiti.import(
+      "httpseal/crypto",
+    )) as typeof import("httpseal/crypto");
+
+    const hsRes = await serverDb.serve(
+      new Request("http://localhost/xansql/handshake", {
+        method: "POST",
+        headers: { "X-request-action": "handshake" },
+      }),
+    );
+    assert.equal(hsRes.status, 200);
+    const hsCookie = (hsRes.headers.get("set-cookie") ?? "").split(";")[0];
+    const hsData = (await hsRes.json()) as { key: string };
+
+    // Server /rpc action error preserves exact Error name & message instead of generic HTTP 400
+    const badRpcRes = await serverDb.serve(
+      new Request("http://localhost/xansql/rpc", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-sig": await httpsealCrypto.encrypt(
+            {
+              t: Date.now(),
+              m: "POST",
+              p: "/rpc",
+              n: await httpsealCrypto.randomToken(16),
+            },
+            hsData.key,
+          ),
+          Cookie: hsCookie,
+        },
+        body: (await httpsealCrypto.encryptBuffer(
+          {
+            model: "strict_users",
+            action: "create",
+            args: { data: { name: "User 123", email: "user@test.com" } },
+          },
+          hsData.key,
+        )) as unknown as BodyInit,
+      }),
+    );
+    assert.equal(badRpcRes.status, 200);
+    const serializedErr = await badRpcRes.json();
+    const reconstructedErr = deserializeBridgeError(serializedErr);
+    assert.ok(reconstructedErr instanceof Error);
+    assert.ok(reconstructedErr instanceof XansqlError);
+    assert.equal(
+      reconstructedErr.message,
+      'Field "name" has an invalid name format.',
+    );
+    assert.equal(reconstructedErr.code, "INVALID_FORMAT");
+    assert.equal(reconstructedErr.model, "StrictUserSchema");
+    assert.equal(reconstructedErr.table, "strict_users");
+    assert.equal(reconstructedErr.field, "name");
+    assert.equal(reconstructedErr.action, "create");
+
+    // Capture server-side errors while typeof window === "undefined"
+    let serverErr: Error | null = null;
+    try {
+      await ServerUser.create({
+        data: { name: "User 123", email: "ok@test.com" },
+      });
+    } catch (err) {
+      serverErr = err as Error;
+    }
+
+    let serverUpdateErr: Error | null = null;
+    try {
+      await ServerUser.update({
+        where: { id: 1 },
+        data: { id: 2 } as any,
+      });
+    } catch (err) {
+      serverUpdateErr = err as Error;
+    }
+
+    // Client bridge pre-validates write payloads and throws the exact same XansqlError as server
+    const prevWindow = (globalThis as any).window;
+    (globalThis as any).window = {};
+    try {
+      const clientDb = new Xansql({
+        bridge: { basepath: "/xansql", engine: "sqlite" },
+      });
+      const ClientUser = clientDb.model(StrictUserSchema);
+
+      let clientErr: Error | null = null;
+      try {
+        await ClientUser.create({
+          data: { name: "User 123", email: "ok@test.com" },
+        });
+      } catch (err) {
+        clientErr = err as Error;
+      }
+
+      assert.ok(serverErr instanceof XansqlError);
+      assert.ok(clientErr instanceof XansqlError);
+      assert.equal(clientErr.message, serverErr.message);
+      assert.equal(clientErr.code, serverErr.code);
+      assert.equal(clientErr.model, serverErr.model);
+      assert.equal(clientErr.table, serverErr.table);
+      assert.equal(clientErr.field, serverErr.field);
+      assert.equal(clientErr.action, serverErr.action);
+
+      // Update shape validation also matches between client and server
+      let clientUpdateErr: Error | null = null;
+      try {
+        await ClientUser.update({
+          where: { id: 1 },
+          data: { id: 2 } as any,
+        });
+      } catch (err) {
+        clientUpdateErr = err as Error;
+      }
+
+      assert.ok(serverUpdateErr instanceof XansqlError);
+      assert.ok(clientUpdateErr instanceof XansqlError);
+      assert.equal(clientUpdateErr.message, serverUpdateErr.message);
+      assert.equal(clientUpdateErr.model, serverUpdateErr.model);
+      assert.equal(clientUpdateErr.table, serverUpdateErr.table);
+      assert.equal(clientUpdateErr.action, serverUpdateErr.action);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as any).window;
+      } else {
+        (globalThis as any).window = prevWindow;
+      }
+    }
+
+    // Server DB constraint error over /rpc also preserves the exact XansqlError metadata
+    await ServerUser.create({
+      data: { name: "Unique User", email: "dup@test.com" },
+    });
+
+    let serverDupErr: Error | null = null;
+    try {
+      await ServerUser.create({
+        data: { name: "Unique User", email: "dup@test.com" },
+      });
+    } catch (err) {
+      serverDupErr = err as Error;
+    }
+
+    const dupRpcRes = await serverDb.serve(
+      new Request("http://localhost/xansql/rpc", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-sig": await httpsealCrypto.encrypt(
+            {
+              t: Date.now(),
+              m: "POST",
+              p: "/rpc",
+              n: await httpsealCrypto.randomToken(16),
+            },
+            hsData.key,
+          ),
+          Cookie: hsCookie,
+        },
+        body: (await httpsealCrypto.encryptBuffer(
+          {
+            model: "strict_users",
+            action: "create",
+            args: { data: { name: "Unique User", email: "dup@test.com" } },
+          },
+          hsData.key,
+        )) as unknown as BodyInit,
+      }),
+    );
+    assert.equal(dupRpcRes.status, 200);
+    const rpcDupErr = deserializeBridgeError(await dupRpcRes.json());
+
+    assert.ok(serverDupErr instanceof XansqlError);
+    assert.ok(rpcDupErr instanceof XansqlError);
+    assert.equal(rpcDupErr.message, serverDupErr.message);
+    assert.equal(rpcDupErr.model, serverDupErr.model);
+    assert.equal(rpcDupErr.table, serverDupErr.table);
+    assert.equal(rpcDupErr.action, serverDupErr.action);
+    assert.equal(rpcDupErr.dbCode, serverDupErr.dbCode);
+
+    await serverDb.close();
   });
 });

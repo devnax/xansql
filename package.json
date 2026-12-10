@@ -33,17 +33,14 @@
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",
-    "chalk": "^6.0.1",
     "commander": "^15.1.0",
     "httpseal": "^1.0.1",
     "jiti": "^2.7.0",
     "ora": "^10.0.0",
-    "picocolors": "^1.1.1",
-    "securequ": "^1.1.31",
-    "xanout": "^1.0.10",
-    "xanv": "^1.1.31"
+    "picocolors": "^1.1.1"
   },
   "devDependencies": {
+    "xanout": "^1.0.10",
     "@faker-js/faker": "^9.7.0",
     "xanix": "^1.1.9",
     "@types/better-sqlite3": "^9.6.0",
@@ -71,6 +68,10 @@
     "./dialect/*": {
       "import": "./dist/dialect/*/index.js",
       "types": "./dist/dialect/*/index.d.ts"
+    },
+    "./cache/*": {
+      "import": "./dist/cache/*/index.js",
+      "types": "./dist/cache/*/index.d.ts"
     }
   }
 }

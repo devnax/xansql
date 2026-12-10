@@ -28,9 +28,9 @@ type CardStatus = {
 };
 
 const page = () => {
-  const [activeCategory, setActiveCategory] = useState<
-    "All" | FeatureCategory
-  >("All");
+  const [activeCategory, setActiveCategory] = useState<"All" | FeatureCategory>(
+    "All",
+  );
   const [filterText, setFilterText] = useState("");
   const [runningId, setRunningId] = useState<string | null>(null);
   const [busyGlobal, setBusyGlobal] = useState(false);
@@ -135,6 +135,7 @@ const page = () => {
     const t0 = performance.now();
     try {
       const result = await test.run(buildContext());
+
       const ms = Math.round(performance.now() - t0);
       const ok = !test.expectsError;
       const note = test.expectsError
@@ -156,9 +157,7 @@ const page = () => {
       const ms = Math.round(performance.now() - t0);
       const message = err instanceof Error ? err.message : String(err);
       const ok = Boolean(test.expectsError);
-      const note = test.expectsError
-        ? "Caught expected error"
-        : "Failed";
+      const note = test.expectsError ? "Caught expected error" : "Failed";
       setCardStatuses((prev) => ({
         ...prev,
         [test.id]: { ok, ms, note },
@@ -454,9 +453,7 @@ const page = () => {
                 <pre className="code-box">{test.code}</pre>
 
                 <div className="feature-footer">
-                  <span className="muted">
-                    {st ? st.note : "Ready to run"}
-                  </span>
+                  <span className="muted">{st ? st.note : "Ready to run"}</span>
                   <button
                     className="btn btn-primary btn-sm"
                     disabled={busyGlobal || Boolean(runningId)}

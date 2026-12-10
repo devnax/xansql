@@ -231,7 +231,13 @@ export {
   XQLUsername,
   XQLUuid,
 };
-export type { NullableField, XQLFieldKind, XQLFieldMeta } from "./XQLField.js";
+export type {
+  NullableField,
+  TransformField,
+  XQLFieldKind,
+  XQLFieldMeta,
+  XQLFieldTransform,
+} from "./XQLField.js";
 export type { ReferentialAction } from "./XQLOne.js";
 export type { InferObjectShape, XQLObjectShape } from "./XQLObject.js";
 export type { InferTupleItems } from "./XQLTuple.js";

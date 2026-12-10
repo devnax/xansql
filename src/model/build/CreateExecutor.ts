@@ -1,5 +1,6 @@
 import type { DialectEngine } from "../../dialect/types.js";
 import type Model from "../Model.js";
+import { runAfterModelHook, runBeforeModelHook } from "../hooks.js";
 import {
   findPrimaryKeyColumn,
   getModelDb,
@@ -9,14 +10,14 @@ import type { CreateArgs, SelectArgs } from "../types.js";
 import FindExecutor from "./FindExecutor.js";
 import {
   SqlParamBag,
-  assertColumnExists,
   chunkValues,
   cleanupFileRefs,
   isManyField,
-  isOneField,
   isPlainObject,
   prepareWriteSqlParam,
   quoteIdent,
+  resolveCreateFieldValue,
+  validateCreateItemShape,
 } from "./sqlUtils.js";
 
 class CreateExecutor {
@@ -28,7 +29,27 @@ class CreateExecutor {
 
   async execute(): Promise<Record<string, unknown>[] | unknown> {
     const db = getModelDb(this.model);
-    const run = () => this.runInternal();
+    const run = async () => {
+      this.args = await runBeforeModelHook(
+        db,
+        this.model,
+        "create",
+        "beforeCreate",
+        this.args,
+      );
+      const result = await this.runInternal();
+      if (!this.isSubquery && Array.isArray(result)) {
+        return runAfterModelHook(
+          db,
+          this.model,
+          "create",
+          "afterCreate",
+          result,
+          this.args,
+        );
+      }
+      return result;
+    };
 
     const useTx = !this.isSubquery && (this.args.transaction ?? !db.inTransaction);
     if (useTx) {
@@ -72,6 +93,7 @@ class CreateExecutor {
           where: { [pkCol]: { in: idChunk } },
           debug: this.args.debug,
           primary: true,
+          transform: this.args.transform,
         },
         this.model,
       ).execute();
@@ -81,14 +103,7 @@ class CreateExecutor {
   }
 
   private validateShape(item: unknown): asserts item is Record<string, unknown> {
-    if (!isPlainObject(item)) {
-      throw new Error(
-        `Expected "data" item for "${this.model.table}" to be an object.`,
-      );
-    }
-    for (const col of Object.keys(item)) {
-      assertColumnExists(this.model, col, "create");
-    }
+    validateCreateItemShape(this.model, item);
   }
 
   private async insertSingle(data: Record<string, unknown>): Promise<unknown> {
@@ -128,25 +143,7 @@ class CreateExecutor {
           continue;
         }
 
-        let resolved: unknown;
-        if (col in data && data[col] !== undefined) {
-          resolved = data[col];
-        } else if (field.meta.defaultNow || field.meta.onUpdate) {
-          resolved = new Date();
-        } else if (field.meta.hasDefault) {
-          resolved =
-            typeof field.meta.defaultValue === "function"
-              ? (field.meta.defaultValue as () => unknown)()
-              : field.meta.defaultValue;
-        } else if (isOneField(field) && !field.meta.nullable) {
-          throw new Error(
-            `Foreign key "${col}" in "${this.model.table}" is required.`,
-          );
-        } else if (field.meta.nullable) {
-          resolved = null;
-        } else {
-          resolved = undefined;
-        }
+        const resolved = resolveCreateFieldValue(this.model, col, field, data);
 
         columnNames.push(quoteIdent(col, engine));
         const paramVal = await prepareWriteSqlParam(
@@ -227,6 +224,8 @@ class CreateExecutor {
           ).execute();
         }
       }
+
+      await db.invalidateCacheTags([this.model.table]);
 
       return insertId;
     } catch (error) {

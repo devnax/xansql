@@ -1,6 +1,6 @@
 import { resolveDatabases } from "../discovery.js";
 import { loadDatabase } from "../loader.js";
-import { chalk, formatDbTag, pc, withSpinner } from "../utils/ui.js";
+import { formatDbTag, pc, withSpinner } from "../utils/ui.js";
 
 export async function runQuery(
   rootDir: string,
@@ -26,7 +26,7 @@ export async function runQuery(
       console.table(result.results);
     } else {
       console.log(
-        `${formatDbTag(name)} ${chalk.green("OK")} ${pc.dim(`(affectedRows=${result.affectedRows}, insertId=${result.insertId})`)}`,
+        `${formatDbTag(name)} ${pc.green("OK")} ${pc.dim(`(affectedRows=${result.affectedRows}, insertId=${result.insertId})`)}`,
       );
     }
   } finally {

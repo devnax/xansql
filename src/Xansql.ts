@@ -1,5 +1,8 @@
 import type { AsyncLocalStorage } from "node:async_hooks";
 import { XansqlBridge } from "./bridge.js";
+import { XansqlCache } from "./cache/index.js";
+import { XansqlError } from "./XansqlError.js";
+import { XansqlShards } from "./shard/index.js";
 import {
   createTableStatements,
   dropTablesStatements,
@@ -16,25 +19,43 @@ import {
 import { attachModelDb, findPrimaryKeyColumn } from "./model/registry.js";
 import type {
   XansqlBridgeAction,
+  XansqlCacheOption,
+  XansqlCachePurgeOptions,
   XansqlConfig,
   XansqlQueryLog,
   XansqlQueryOptions,
   XansqlReplicaStrategy,
   XansqlReplicaSyncOptions,
+  XansqlShardKey,
+  XansqlTransactionOptions,
 } from "./types.js";
 import { parseSqlMeta } from "./utils/sqlParser.js";
+import { XansqlIdleManager } from "./utils/idleManager.js";
 
 export type {
+  XansqlAfterHook,
+  XansqlBeforeHook,
   XansqlBridgeAction,
   XansqlBridgeAuthMeta,
+  XansqlCacheAdapter,
+  XansqlCacheConfig,
+  XansqlCacheOption,
+  XansqlCachePurgeOptions,
+  XansqlCachePurgeTarget,
   XansqlConfig,
   XansqlHooks,
   XansqlMigrationsConfig,
+  XansqlModelHookAction,
+  XansqlModelHookContext,
   XansqlQueryLog,
   XansqlQueryOptions,
   XansqlReplicaConfig,
   XansqlReplicaStrategy,
   XansqlReplicaSyncOptions,
+  XansqlShardKey,
+  XansqlShardStrategy,
+  XansqlShardsConfig,
+  XansqlTransactionOptions,
 } from "./types.js";
 
 export const XANSQL_INSTANCE = Symbol.for("xansql.instance");
@@ -46,8 +67,10 @@ type PendingReplicaWrite = {
 
 type TxContext = {
   dialect: Dialect;
+  shardId: string | null;
   depth: number;
   writes: PendingReplicaWrite[];
+  cacheInvalidations: Set<string>;
 };
 
 const REPLICABLE_ACTIONS = new Set([
@@ -113,23 +136,50 @@ class Xansql {
   #txStorage: AsyncLocalStorage<TxContext> | null = null;
   #txStoragePromise: Promise<AsyncLocalStorage<TxContext> | null> | null = null;
   #fallbackTxDepth = 0;
+  #fallbackTxShardId: string | null = null;
   #fallbackTxWrites: PendingReplicaWrite[] = [];
+  #fallbackCacheInvalidations = new Set<string>();
+  #cache: XansqlCache;
+  #shards: XansqlShards;
   #bridge: XansqlBridge;
+  #idle: XansqlIdleManager;
 
   constructor(config: XansqlConfig) {
     const isServer = typeof window === "undefined";
-    if (isServer && !config.dialect) {
-      throw new Error("Xansql dialect is required on the server.");
+    if (isServer && !config.dialect && !config.shards) {
+      throw new XansqlError(
+        "Xansql requires either dialect or shards on the server.",
+        { code: "CONFIG_ERROR" },
+      );
     }
 
     let isClientBridge = false;
-    if (!isServer && !config.dialect) {
+    if (!isServer && !config.dialect && !config.shards) {
       if (!config.bridge?.basepath) {
         throw new Error(
           "Xansql requires either a dialect or bridge.basepath on the client.",
         );
       }
 
+      isClientBridge = true;
+      this.#config = {
+        ...config,
+        dialect: {
+          engine: config.bridge.engine ?? "mysql",
+          supportsTransactions: false,
+          execute: async () => {
+            throw new Error(
+              "Raw SQL execution is disabled in the browser bridge. Use Model methods instead.",
+            );
+          },
+        },
+      };
+    } else if (!isServer && !config.dialect && config.shards) {
+      if (!config.bridge?.basepath) {
+        throw new Error(
+          "Xansql requires either a dialect or bridge.basepath on the client.",
+        );
+      }
       isClientBridge = true;
       this.#config = {
         ...config,
@@ -172,10 +222,22 @@ class Xansql {
       this.#replicaStrictSync = Boolean(normalized.strictSync);
     }
 
+    this.#shards = new XansqlShards(
+      config.shards,
+      this.#config.dialect,
+      isClientBridge,
+    );
+
+    this.#cache = new XansqlCache(config.cache, this.#models, isClientBridge);
+
     this.#bridge = new XansqlBridge(
       () => this.#config,
       this.#models,
       isClientBridge,
+    );
+
+    this.#idle = new XansqlIdleManager(
+      isClientBridge ? undefined : config.idleTimeout,
     );
   }
 
@@ -200,7 +262,17 @@ class Xansql {
   }
 
   get config(): Readonly<XansqlConfig & { dialect: Dialect }> {
-    return this.#config as any;
+    const activeDialect =
+      this.#txStorage?.getStore()?.dialect ??
+      this.#shards.getActiveDialect() ??
+      this.#config.dialect;
+    if (activeDialect === this.#config.dialect) {
+      return this.#config as any;
+    }
+    return {
+      ...this.#config,
+      dialect: activeDialect,
+    } as any;
   }
 
   get models(): ReadonlyMap<string, Model> {
@@ -225,6 +297,91 @@ class Xansql {
 
   async serve(request: Request) {
     return this.#bridge.serve(request);
+  }
+
+  withShard<T>(
+    key: XansqlShardKey | null | undefined,
+    fn: () => T,
+  ): T {
+    return this.#shards.withShard(key, fn);
+  }
+
+  getShard(): XansqlShardKey | undefined {
+    const txShard = this.#txStorage?.getStore()?.shardId;
+    if (txShard !== undefined && txShard !== null) return txShard;
+    return this.#shards.getActiveShardKey();
+  }
+
+  async runWithShard<T>(
+    shard: XansqlShardKey | undefined,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const txStore = this.#txStorage?.getStore();
+    if (txStore) {
+      if (shard !== undefined) {
+        const resolved = await this.#shards.resolve(shard);
+        if (resolved.shardId !== txStore.shardId) {
+          throw new XansqlError(
+            `Cannot switch to shard "${String(shard)}" inside a transaction pinned to shard "${txStore.shardId ?? "default"}".`,
+            { code: "SHARD_ERROR" },
+          );
+        }
+      }
+      return fn();
+    }
+
+    if (shard === undefined && !this.#shards.hasShards) {
+      return fn();
+    }
+
+    return this.#shards.runWithResolvedShard(shard, () => fn());
+  }
+
+  async clearCache(tagOrKey?: string): Promise<void> {
+    return this.#cache.clearCache(tagOrKey, this.#shards.getActiveShardId());
+  }
+
+  async purgeCache(options?: XansqlCachePurgeOptions): Promise<number> {
+    return this.#cache.purgeCache(options, async (key) => {
+      const resolved = await this.#shards.resolve(key);
+      return resolved.shardId;
+    });
+  }
+
+  async invalidateCacheTags(tags: string[]): Promise<void> {
+    if (!this.#cache.enabled || tags.length === 0) return;
+
+    const store = this.#txStorage?.getStore();
+    if (store) {
+      for (const tag of tags) store.cacheInvalidations.add(tag);
+      return;
+    }
+
+    if (this.#fallbackTxDepth > 0) {
+      for (const tag of tags) this.#fallbackCacheInvalidations.add(tag);
+      return;
+    }
+
+    await this.#cache.invalidateTableTags(tags, this.#shards.getActiveShardId());
+  }
+
+  async runCachedModelRead<R>(
+    model: Model,
+    action: string,
+    args: Record<string, unknown> | undefined,
+    cacheOption: XansqlCacheOption | undefined,
+    bypassCache: boolean,
+    execute: () => Promise<R>,
+  ): Promise<R> {
+    return this.#cache.runCachedModelRead(
+      model,
+      action,
+      args,
+      cacheOption,
+      bypassCache || this.inTransaction,
+      this.#shards.getActiveShardId(),
+      execute,
+    );
   }
 
   async #getTxStorage(): Promise<AsyncLocalStorage<TxContext> | null> {
@@ -287,7 +444,9 @@ class Xansql {
     let lastError: unknown;
     for (let attempt = 0; attempt <= this.#replicaSyncRetries; attempt++) {
       try {
-        await replica.execute(sql, params);
+        await this.#idle.runWithDialect(replica, () =>
+          replica.execute(sql, params),
+        );
         return;
       } catch (err) {
         lastError = err;
@@ -399,16 +558,44 @@ class Xansql {
       typeof rawOpts === "object" && rawOpts !== null
         ? Boolean(rawOpts.skipReplicaSync)
         : false;
+    const explicitShard =
+      typeof rawOpts === "object" && rawOpts !== null
+        ? rawOpts.shard
+        : undefined;
     const activeDebug = optDebug ?? this.#config.debug;
 
     const { hooks } = this.#config;
     const rewritten = await hooks?.beforeQuery?.(sql, params);
     const activeSql = typeof rewritten === "string" ? rewritten : sql;
 
-    const txDialect = this.#txStorage?.getStore()?.dialect;
+    const txStore = this.#txStorage?.getStore();
+    const txDialect = txStore?.dialect;
+    let activeShardId: string | null = txStore?.shardId ?? null;
+    let baseDialect: Dialect;
+
+    if (txDialect) {
+      if (explicitShard !== undefined) {
+        const requested = await this.#shards.resolve(explicitShard);
+        if (requested.shardId !== txStore.shardId) {
+          throw new XansqlError(
+            `Cannot target shard "${String(explicitShard)}" inside a transaction pinned to shard "${txStore.shardId ?? "default"}".`,
+            { code: "SHARD_ERROR" },
+          );
+        }
+      }
+      baseDialect = txDialect;
+    } else if (explicitShard !== undefined || this.#shards.hasShards) {
+      const resolved = await this.#shards.resolve(explicitShard);
+      activeShardId = resolved.shardId;
+      baseDialect = resolved.dialect;
+    } else {
+      baseDialect = this.config.dialect;
+    }
+
     const pickedReplica =
       !txDialect &&
       !this.inTransaction &&
+      activeShardId === null &&
       !forcePrimary &&
       this.#replicas.length > 0 &&
       isReadOnlySql(activeSql)
@@ -419,19 +606,23 @@ class Xansql {
       ? txDialect
       : pickedReplica
         ? pickedReplica.dialect
-        : this.config.dialect;
+        : baseDialect;
     let role: "primary" | "replica" = pickedReplica ? "replica" : "primary";
 
     const start = performance.now();
     let result!: DialectResult;
     try {
-      result = await targetDialect.execute(activeSql, params);
+      result = await this.#idle.runWithDialect(targetDialect, () =>
+        targetDialect.execute(activeSql, params),
+      );
     } catch (error) {
       if (role === "replica" && this.#replicaFallback) {
         try {
           role = "primary";
-          targetDialect = this.config.dialect;
-          result = await this.config.dialect.execute(activeSql, params);
+          targetDialect = baseDialect;
+          result = await this.#idle.runWithDialect(baseDialect, () =>
+            baseDialect.execute(activeSql, params),
+          );
         } catch (primaryError) {
           await hooks?.onError?.(primaryError, activeSql, params);
           throw primaryError;
@@ -445,6 +636,7 @@ class Xansql {
     if (
       role === "primary" &&
       this.hasReplicaSync &&
+      activeShardId === null &&
       !skipReplicaSync &&
       isReplicableWriteSql(activeSql)
     ) {
@@ -476,57 +668,45 @@ class Xansql {
     return finalResult as DialectResult<R>;
   }
 
-  async transaction<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.config.dialect.supportsTransactions === false) {
-      return fn();
-    }
-
+  async transaction<T>(
+    fn: () => Promise<T>,
+    options?: XansqlTransactionOptions,
+  ): Promise<T> {
     const als = await this.#getTxStorage();
-    if (!als) {
-      const isOuter = this.#fallbackTxDepth === 0;
-      this.#fallbackTxDepth++;
-      if (isOuter) {
-        this.#fallbackTxWrites = [];
-        await this.query("BEGIN");
-      }
-      try {
-        const result = await fn();
-        if (isOuter) {
-          await this.query("COMMIT");
-          const writes = this.#fallbackTxWrites;
-          this.#fallbackTxWrites = [];
-          await this.#replayWritesToReplicas(writes);
-        }
-        return result;
-      } catch (error) {
-        if (isOuter) {
-          this.#fallbackTxWrites = [];
-          try {
-            await this.query("ROLLBACK");
-          } catch {
-            // ignore rollback error when surfacing original failure
-          }
-        }
-        throw error;
-      } finally {
-        this.#fallbackTxDepth--;
-      }
-    }
+    const existing = als?.getStore();
 
-    const existing = als.getStore();
     if (existing) {
+      if (options?.shard !== undefined) {
+        const requested = await this.#shards.resolve(options.shard);
+        if (requested.shardId !== existing.shardId) {
+          throw new XansqlError(
+            `Cannot target shard "${String(options.shard)}" inside a transaction pinned to shard "${existing.shardId ?? "default"}".`,
+            { code: "SHARD_ERROR" },
+          );
+        }
+      }
+
+      if (existing.dialect.supportsTransactions === false) {
+        return fn();
+      }
+
       const nextDepth = existing.depth + 1;
       const savepoint = `_xan_sp_${nextDepth}`;
       const childCtx: TxContext = {
         dialect: existing.dialect,
+        shardId: existing.shardId,
         depth: nextDepth,
         writes: [],
+        cacheInvalidations: new Set(),
       };
       await this.query(`SAVEPOINT ${savepoint}`);
       try {
-        const result = await als.run(childCtx, fn);
+        const result = await als!.run(childCtx, fn);
         await this.query(`RELEASE SAVEPOINT ${savepoint}`);
         existing.writes.push(...childCtx.writes);
+        for (const tag of childCtx.cacheInvalidations) {
+          existing.cacheInvalidations.add(tag);
+        }
         return result;
       } catch (error) {
         try {
@@ -539,38 +719,103 @@ class Xansql {
       }
     }
 
-    const runOuter = async (connDialect: Dialect): Promise<T> => {
-      const outerCtx: TxContext = {
-        dialect: connDialect,
-        depth: 1,
-        writes: [],
-      };
-      const result = await als.run(outerCtx, async () => {
-        await this.query("BEGIN");
-        try {
-          const res = await fn();
-          await this.query("COMMIT");
-          return res;
-        } catch (error) {
-          outerCtx.writes = [];
-          try {
-            await this.query("ROLLBACK");
-          } catch {
-            // ignore rollback error when surfacing original failure
+    return this.#shards.runWithResolvedShard(options?.shard, async (resolved) => {
+      if (resolved.dialect.supportsTransactions === false) {
+        return fn();
+      }
+
+      if (!als) {
+        return this.#idle.runWithDialect(resolved.dialect, async () => {
+          const isOuter = this.#fallbackTxDepth === 0;
+          this.#fallbackTxDepth++;
+          if (isOuter) {
+            this.#fallbackTxShardId = resolved.shardId;
+            this.#fallbackTxWrites = [];
+            this.#fallbackCacheInvalidations.clear();
+            await this.query("BEGIN");
           }
-          throw error;
+          try {
+            const result = await fn();
+            if (isOuter) {
+              await this.query("COMMIT");
+              const writes = this.#fallbackTxWrites;
+              const invalidations = [...this.#fallbackCacheInvalidations];
+              const txShardId = this.#fallbackTxShardId;
+              this.#fallbackTxWrites = [];
+              this.#fallbackCacheInvalidations.clear();
+              this.#fallbackTxShardId = null;
+              if (txShardId === null) {
+                await this.#replayWritesToReplicas(writes);
+              }
+              if (invalidations.length > 0) {
+                await this.#cache.invalidateTableTags(invalidations, txShardId);
+              }
+            }
+            return result;
+          } catch (error) {
+            if (isOuter) {
+              this.#fallbackTxWrites = [];
+              this.#fallbackCacheInvalidations.clear();
+              this.#fallbackTxShardId = null;
+              try {
+                await this.query("ROLLBACK");
+              } catch {
+                // ignore rollback error when surfacing original failure
+              }
+            }
+            throw error;
+          } finally {
+            this.#fallbackTxDepth--;
+          }
+        });
+      }
+
+      const runOuter = async (connDialect: Dialect): Promise<T> => {
+        const outerCtx: TxContext = {
+          dialect: connDialect,
+          shardId: resolved.shardId,
+          depth: 1,
+          writes: [],
+          cacheInvalidations: new Set(),
+        };
+        const result = await als.run(outerCtx, async () => {
+          await this.query("BEGIN");
+          try {
+            const res = await fn();
+            await this.query("COMMIT");
+            return res;
+          } catch (error) {
+            outerCtx.writes = [];
+            outerCtx.cacheInvalidations.clear();
+            try {
+              await this.query("ROLLBACK");
+            } catch {
+              // ignore rollback error when surfacing original failure
+            }
+            throw error;
+          }
+        });
+
+        if (outerCtx.shardId === null) {
+          await this.#replayWritesToReplicas(outerCtx.writes);
         }
+        if (outerCtx.cacheInvalidations.size > 0) {
+          await this.#cache.invalidateTableTags(
+            [...outerCtx.cacheInvalidations],
+            outerCtx.shardId,
+          );
+        }
+        return result;
+      };
+
+      return this.#idle.runWithDialect(resolved.dialect, () => {
+        if (resolved.dialect.withConnection) {
+          return resolved.dialect.withConnection(runOuter);
+        }
+
+        return runOuter(resolved.dialect);
       });
-
-      await this.#replayWritesToReplicas(outerCtx.writes);
-      return result;
-    };
-
-    if (this.config.dialect.withConnection) {
-      return this.config.dialect.withConnection(runOuter);
-    }
-
-    return runOuter(this.config.dialect);
+    });
   }
 
   async syncReplicas(
@@ -627,113 +872,121 @@ class Xansql {
           continue;
         }
 
-        await replica.close?.();
-        await primary.backupTo(replicaAbs);
+        await this.#idle.closeDialect(replica);
+        await this.#idle.runWithDialect(primary, () =>
+          primary.backupTo!(replicaAbs),
+        );
         this.#unhealthyReplicas.delete(replicaIndex);
         synced++;
         continue;
       }
 
-      if (orderedTables.length === 0) {
-        this.#unhealthyReplicas.delete(replicaIndex);
-        synced++;
-        continue;
-      }
-
-      const disableFkSql =
-        engine === "mysql"
-          ? "SET FOREIGN_KEY_CHECKS = 0;"
-          : engine === "sqlite"
-            ? "PRAGMA foreign_keys = OFF;"
-            : null;
-      const enableFkSql =
-        engine === "mysql"
-          ? "SET FOREIGN_KEY_CHECKS = 1;"
-          : engine === "sqlite"
-            ? "PRAGMA foreign_keys = ON;"
-            : null;
-
-      if (disableFkSql) await replica.execute(disableFkSql);
-      try {
-        if (options.force) {
-          for (const sql of dropTablesStatements(
-            orderedTables,
-            snapshot,
-            engine,
-          )) {
-            await replica.execute(sql);
-          }
+      await this.#idle.runWithDialect(replica, async () => {
+        if (orderedTables.length === 0) {
+          this.#unhealthyReplicas.delete(replicaIndex);
+          synced++;
+          return;
         }
 
-        for (const table of orderedTables) {
-          for (const sql of createTableStatements(
-            table,
-            snapshot[table],
-            engine,
-          )) {
-            await replica.execute(sql);
-          }
-        }
+        const disableFkSql =
+          engine === "mysql"
+            ? "SET FOREIGN_KEY_CHECKS = 0;"
+            : engine === "sqlite"
+              ? "PRAGMA foreign_keys = OFF;"
+              : null;
+        const enableFkSql =
+          engine === "mysql"
+            ? "SET FOREIGN_KEY_CHECKS = 1;"
+            : engine === "sqlite"
+              ? "PRAGMA foreign_keys = ON;"
+              : null;
 
-        if (!options.force) {
-          for (const table of [...orderedTables].reverse()) {
-            await replica.execute(
-              `DELETE FROM ${quoteIdent(table, engine)};`,
-            );
-          }
-        }
-
-        for (const table of orderedTables) {
-          const cols = Object.keys(snapshot[table]);
-          if (cols.length === 0) continue;
-
-          const model = this.#models.get(table);
-          const pkCol = model ? findPrimaryKeyColumn(model) : "id";
-          const colIdents = cols.map((c) => quoteIdent(c, engine)).join(", ");
-          const tableIdent = quoteIdent(table, engine);
-          const pkIdent = quoteIdent(pkCol, engine);
-          const batchSize = Math.max(1, Math.floor(500 / cols.length));
-
-          let offset = 0;
-          for (;;) {
-            const readRes = await primary.execute(
-              `SELECT ${colIdents} FROM ${tableIdent} ORDER BY ${pkIdent} ASC LIMIT ${batchSize} OFFSET ${offset}`,
-            );
-            const batch = readRes.results;
-            if (batch.length === 0) break;
-
-            const paramBag = new SqlParamBag(engine);
-            const rowTuples = batch.map((row) => {
-              const placeholders = cols.map((c) => paramBag.add(row[c]));
-              return `(${placeholders.join(", ")})`;
-            });
-            await replica.execute(
-              `INSERT INTO ${tableIdent} (${colIdents}) VALUES ${rowTuples.join(", ")}`,
-              paramBag.values,
-            );
-            totalRowsCopied += batch.length;
-            offset += batch.length;
-            if (batch.length < batchSize) break;
-          }
-
-          if (engine === "postgres") {
-            const tableLit = escapeStringLiteral(table);
-            const pkLit = escapeStringLiteral(pkCol);
-            try {
-              await replica.execute(
-                `SELECT setval(pg_get_serial_sequence(${tableLit}, ${pkLit}), COALESCE((SELECT MAX(${pkIdent}) FROM ${tableIdent}), 1), (SELECT MAX(${pkIdent}) FROM ${tableIdent}) IS NOT NULL)`,
-              );
-            } catch {
-              // Table may use a non-serial primary key (e.g. UUID/TEXT)
+        if (disableFkSql) await replica.execute(disableFkSql);
+        try {
+          if (options.force) {
+            for (const sql of dropTablesStatements(
+              orderedTables,
+              snapshot,
+              engine,
+            )) {
+              await replica.execute(sql);
             }
           }
-        }
 
-        this.#unhealthyReplicas.delete(replicaIndex);
-        synced++;
-      } finally {
-        if (enableFkSql) await replica.execute(enableFkSql);
-      }
+          for (const table of orderedTables) {
+            for (const sql of createTableStatements(
+              table,
+              snapshot[table],
+              engine,
+            )) {
+              await replica.execute(sql);
+            }
+          }
+
+          if (!options.force) {
+            for (const table of [...orderedTables].reverse()) {
+              await replica.execute(
+                `DELETE FROM ${quoteIdent(table, engine)};`,
+              );
+            }
+          }
+
+          for (const table of orderedTables) {
+            const cols = Object.keys(snapshot[table]);
+            if (cols.length === 0) continue;
+
+            const model = this.#models.get(table);
+            const pkCol = model ? findPrimaryKeyColumn(model) : "id";
+            const colIdents = cols
+              .map((c) => quoteIdent(c, engine))
+              .join(", ");
+            const tableIdent = quoteIdent(table, engine);
+            const pkIdent = quoteIdent(pkCol, engine);
+            const batchSize = Math.max(1, Math.floor(500 / cols.length));
+
+            let offset = 0;
+            for (;;) {
+              const readRes = await this.#idle.runWithDialect(primary, () =>
+                primary.execute(
+                  `SELECT ${colIdents} FROM ${tableIdent} ORDER BY ${pkIdent} ASC LIMIT ${batchSize} OFFSET ${offset}`,
+                ),
+              );
+              const batch = readRes.results;
+              if (batch.length === 0) break;
+
+              const paramBag = new SqlParamBag(engine);
+              const rowTuples = batch.map((row) => {
+                const placeholders = cols.map((c) => paramBag.add(row[c]));
+                return `(${placeholders.join(", ")})`;
+              });
+              await replica.execute(
+                `INSERT INTO ${tableIdent} (${colIdents}) VALUES ${rowTuples.join(", ")}`,
+                paramBag.values,
+              );
+              totalRowsCopied += batch.length;
+              offset += batch.length;
+              if (batch.length < batchSize) break;
+            }
+
+            if (engine === "postgres") {
+              const tableLit = escapeStringLiteral(table);
+              const pkLit = escapeStringLiteral(pkCol);
+              try {
+                await replica.execute(
+                  `SELECT setval(pg_get_serial_sequence(${tableLit}, ${pkLit}), COALESCE((SELECT MAX(${pkIdent}) FROM ${tableIdent}), 1), (SELECT MAX(${pkIdent}) FROM ${tableIdent}) IS NOT NULL)`,
+                );
+              } catch {
+                // Table may use a non-serial primary key (e.g. UUID/TEXT)
+              }
+            }
+          }
+
+          this.#unhealthyReplicas.delete(replicaIndex);
+          synced++;
+        } finally {
+          if (enableFkSql) await replica.execute(enableFkSql);
+        }
+      });
     }
 
     return {
@@ -745,10 +998,13 @@ class Xansql {
   }
 
   async close(): Promise<void> {
-    await Promise.all([
-      this.#config.dialect?.close?.(),
-      ...this.#replicas.map((replica) => replica.close?.()),
-    ]);
+    const dialects = new Set<Dialect>();
+    if (this.#config.dialect) dialects.add(this.#config.dialect);
+    for (const replica of this.#replicas) dialects.add(replica);
+    for (const shardDialect of this.#shards.getAllDialects()) {
+      dialects.add(shardDialect);
+    }
+    await this.#idle.closeAll(dialects);
   }
 }
 

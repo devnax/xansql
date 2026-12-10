@@ -1,3 +1,4 @@
+import { formatFieldLabel } from "../../../XansqlError.js";
 import XQLString from "../XQLString.js";
 
 const STRONG_PASSWORD_REGEX =
@@ -15,7 +16,8 @@ class XQLPassword extends XQLString {
   strong() {
     return this.regex(
       STRONG_PASSWORD_REGEX,
-      "Password must include uppercase, lowercase, number, and special character",
+      (field) =>
+        `${formatFieldLabel(field, "Password")} must include uppercase, lowercase, number, and special character.`,
     );
   }
 }

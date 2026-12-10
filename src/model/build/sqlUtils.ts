@@ -1,10 +1,16 @@
 import type Xansql from "../../Xansql.js";
+import {
+  XansqlError,
+  enrichXansqlError,
+  formatFieldLabel,
+  getValueTypeLabel,
+} from "../../XansqlError.js";
 import type { DialectEngine } from "../../dialect/types.js";
 import type Model from "../Model.js";
 import type XQLField from "../fields/XQLField.js";
 import type XQLMany from "../fields/XQLMany.js";
 import type XQLOne from "../fields/XQLOne.js";
-import { resolveRelationModel } from "../registry.js";
+import { findPrimaryKeyColumn, resolveRelationModel } from "../registry.js";
 
 export function quoteIdent(name: string, engine: DialectEngine): string {
   if (name.includes("\0")) {
@@ -75,8 +81,15 @@ export function assertColumnExists(
 ): XQLField<any> {
   const field = model.schema[column];
   if (!field) {
-    throw new Error(
-      `Unknown column "${column}" in table "${model.table}" (${context}).`,
+    throw new XansqlError(
+      `Unknown column "${column}" in model "${model.constructor.name}" (table "${model.table}", ${context}).`,
+      {
+        code: "UNKNOWN_COLUMN",
+        model: model.constructor.name,
+        table: model.table,
+        field: column,
+        action: context,
+      },
     );
   }
   return field;
@@ -89,8 +102,15 @@ export function assertScalarColumn(
 ): XQLField<any> {
   const field = assertColumnExists(model, column, context);
   if (isManyField(field)) {
-    throw new Error(
-      `Virtual relation "${column}" in table "${model.table}" cannot be used in ${context}.`,
+    throw new XansqlError(
+      `Virtual relation "${column}" in model "${model.constructor.name}" (table "${model.table}") cannot be used in ${context}.`,
+      {
+        code: "INVALID_RELATION",
+        model: model.constructor.name,
+        table: model.table,
+        field: column,
+        action: context,
+      },
     );
   }
   return field;
@@ -134,8 +154,9 @@ export function normalizeSqlParamValue(
 
   if (kind === "one" || kind === "id") {
     if (typeof value !== "number" || !Number.isFinite(value)) {
-      throw new Error(
-        `Invalid value for "${fieldName}": expected number, received ${typeof value}.`,
+      throw new XansqlError(
+        `${formatFieldLabel(fieldName)} must be a valid number (received ${getValueTypeLabel(value)}).`,
+        { code: "INVALID_TYPE", field: fieldName },
       );
     }
     return value;
@@ -154,7 +175,10 @@ export function normalizeSqlParamValue(
 
   if (typeof value === "number") {
     if (!Number.isFinite(value)) {
-      throw new Error(`Invalid numeric value for "${fieldName}".`);
+      throw new XansqlError(
+        `${formatFieldLabel(fieldName)} must be a finite number.`,
+        { code: "INVALID_TYPE", field: fieldName },
+      );
     }
     return value;
   }
@@ -259,12 +283,225 @@ function validateFileRefString(
   column: string,
 ): void {
   if (rawValue.length === 0) {
-    throw new Error(`${column} cannot be an empty file reference`);
+    throw new XansqlError(
+      `${formatFieldLabel(column)} cannot be an empty file reference.`,
+      { code: "INVALID_VALUE", field: column },
+    );
   }
   if (rawValue.includes("\0") || rawValue.length > 512) {
-    throw new Error(`Invalid file reference for "${column}"`);
+    throw new XansqlError(
+      `${formatFieldLabel(column)} has an invalid file reference.`,
+      { code: "INVALID_FORMAT", field: column },
+    );
   }
   void field;
+}
+
+export function validateWriteFieldValue(
+  db: Xansql,
+  model: Model,
+  column: string,
+  field: XQLField<any>,
+  rawValue: unknown,
+): void {
+  const shouldValidate = db.config.validate !== false;
+  const modelContext = {
+    model: model.constructor.name,
+    table: model.table,
+    field: column,
+  };
+
+  try {
+    if (
+      field.meta.kind === "file" &&
+      typeof File !== "undefined" &&
+      rawValue instanceof File
+    ) {
+      if (shouldValidate) {
+        field.validate(rawValue as any, column);
+      }
+      return;
+    }
+
+    if (field.meta.kind === "file" && typeof rawValue === "string") {
+      if (shouldValidate) {
+        validateFileRefString(field, rawValue, column);
+      }
+      return;
+    }
+
+    if (isOneField(field)) {
+      if (rawValue === null) {
+        if (!field.meta.nullable) {
+          throw new XansqlError(
+            `${formatFieldLabel(column)} cannot be null.`,
+            { ...modelContext, code: "NULL_NOT_ALLOWED" },
+          );
+        }
+        return;
+      }
+      if (
+        typeof rawValue !== "number" ||
+        !Number.isInteger(rawValue) ||
+        rawValue < 1
+      ) {
+        throw new XansqlError(
+          `${formatFieldLabel(column)} must be a positive integer foreign key.`,
+          { ...modelContext, code: "INVALID_TYPE" },
+        );
+      }
+      return;
+    }
+
+    if (shouldValidate) {
+      field.validate(rawValue as any, column);
+    }
+    normalizeSqlParamValue(field, rawValue, db.config.dialect.engine, column);
+  } catch (err) {
+    throw enrichXansqlError(err, modelContext);
+  }
+}
+
+export function resolveCreateFieldValue(
+  model: Model,
+  column: string,
+  field: XQLField<any>,
+  data: Record<string, unknown>,
+): unknown {
+  if (column in data && data[column] !== undefined) {
+    return data[column];
+  }
+  if (field.meta.defaultNow || field.meta.onUpdate) {
+    return new Date();
+  }
+  if (field.meta.hasDefault) {
+    return typeof field.meta.defaultValue === "function"
+      ? (field.meta.defaultValue as () => unknown)()
+      : field.meta.defaultValue;
+  }
+  if (isOneField(field) && !field.meta.nullable) {
+    throw new XansqlError(
+      `${formatFieldLabel(column)} is required.`,
+      {
+        code: "REQUIRED_FIELD",
+        model: model.constructor.name,
+        table: model.table,
+        field: column,
+        action: "create",
+      },
+    );
+  }
+  if (field.meta.nullable) {
+    return null;
+  }
+  return undefined;
+}
+
+export function validateCreateItemShape(
+  model: Model,
+  item: unknown,
+): asserts item is Record<string, unknown> {
+  if (!isPlainObject(item)) {
+    throw new XansqlError(
+      `Expected "data" item for model "${model.constructor.name}" to be an object.`,
+      {
+        code: "INVALID_ARGS",
+        model: model.constructor.name,
+        table: model.table,
+        action: "create",
+      },
+    );
+  }
+  for (const col of Object.keys(item)) {
+    assertColumnExists(model, col, "create");
+  }
+}
+
+export function validateBridgeCreateData(
+  db: Xansql,
+  model: Model,
+  data: unknown,
+  parentFkCol?: string,
+): void {
+  const items = Array.isArray(data) ? data : [data];
+
+  for (const item of items) {
+    validateCreateItemShape(model, item);
+  }
+
+  for (const item of items) {
+    for (const [col, field] of Object.entries(model.schema)) {
+      if (isManyField(field)) {
+        if (col in item && item[col] !== undefined) {
+          const targetModel = resolveRelationModel(model, field.schema);
+          const relItems = Array.isArray(item[col]) ? item[col] : [item[col]];
+          for (const child of relItems) {
+            if (!isPlainObject(child)) {
+              throw new XansqlError(
+                `Invalid nested relation item for "${col}" in model "${model.constructor.name}".`,
+                {
+                  code: "INVALID_RELATION",
+                  model: model.constructor.name,
+                  table: model.table,
+                  field: col,
+                  action: "create",
+                },
+              );
+            }
+          }
+          validateBridgeCreateData(db, targetModel, relItems, field.columnName);
+        }
+        continue;
+      }
+
+      if (field.meta.kind === "id") {
+        if (col in item && item[col] !== undefined) {
+          validateWriteFieldValue(db, model, col, field, item[col]);
+        }
+        continue;
+      }
+
+      if (parentFkCol && col === parentFkCol && !(col in item && item[col] !== undefined)) {
+        continue;
+      }
+
+      const resolved = resolveCreateFieldValue(model, col, field, item);
+      validateWriteFieldValue(db, model, col, field, resolved);
+    }
+  }
+}
+
+export function validateBridgeUpdateArgs(
+  model: Model,
+  args: { data?: unknown; where?: unknown },
+): void {
+  const ctx = {
+    model: model.constructor.name,
+    table: model.table,
+    action: "update",
+  };
+  if (!isPlainObject(args.data)) {
+    throw new XansqlError(
+      `Expected "data" for "${model.constructor.name}.update" to be an object.`,
+      { ...ctx, code: "INVALID_ARGS" },
+    );
+  }
+  if (
+    !args.where ||
+    (!isPlainObject(args.where) && !Array.isArray(args.where))
+  ) {
+    throw new XansqlError(
+      `"where" is required for "${model.constructor.name}.update".`,
+      { ...ctx, code: "INVALID_ARGS" },
+    );
+  }
+  const pkCol = findPrimaryKeyColumn(model);
+  if (pkCol in args.data) {
+    throw new XansqlError(
+      `Cannot update primary key "${pkCol}" in model "${model.constructor.name}".`,
+      { ...ctx, code: "INVALID_ARGS", field: pkCol },
+    );
+  }
 }
 
 export async function prepareWriteSqlParam(
@@ -276,50 +513,26 @@ export async function prepareWriteSqlParam(
   uploadedRefs: string[],
 ): Promise<unknown> {
   const engine = db.config.dialect.engine;
-  const shouldValidate = db.config.validate !== false;
+  validateWriteFieldValue(db, model, column, field, rawValue);
 
   if (
     field.meta.kind === "file" &&
     typeof File !== "undefined" &&
     rawValue instanceof File
   ) {
-    if (shouldValidate) {
-      field.validate(rawValue as any, column);
-    }
     const uploadedRef = await db.uploadFile(rawValue);
     uploadedRefs.push(uploadedRef);
     return uploadedRef;
   }
 
   if (field.meta.kind === "file" && typeof rawValue === "string") {
-    if (shouldValidate) {
-      validateFileRefString(field, rawValue, column);
-    }
     return rawValue;
   }
 
   if (isOneField(field)) {
-    if (rawValue === null) {
-      if (!field.meta.nullable) {
-        throw new Error(`"${column}" in "${model.table}" cannot be null.`);
-      }
-      return null;
-    }
-    if (
-      typeof rawValue !== "number" ||
-      !Number.isInteger(rawValue) ||
-      rawValue < 1
-    ) {
-      throw new Error(
-        `Invalid foreign key value for "${column}" in "${model.table}". Expected a positive integer.`,
-      );
-    }
     return rawValue;
   }
 
-  if (shouldValidate) {
-    field.validate(rawValue as any, column);
-  }
   return normalizeSqlParamValue(field, rawValue, engine, column);
 }
 

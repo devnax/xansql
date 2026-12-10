@@ -1,3 +1,8 @@
+import {
+  XansqlError,
+  formatFieldLabel,
+  getValueTypeLabel,
+} from "../../XansqlError.js";
 import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLBoolean extends XQLField<boolean> {
@@ -5,7 +10,10 @@ class XQLBoolean extends XQLField<boolean> {
     super("boolean");
     this[SUBSCRIBE]("type", (val, field) => {
       if (typeof val !== "boolean") {
-        throw new Error(`${field ?? "Value"} must be a boolean`);
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be a boolean (received ${getValueTypeLabel(val)}).`,
+          { code: "INVALID_TYPE", field },
+        );
       }
     });
   }

@@ -1,3 +1,4 @@
+import { formatFieldLabel } from "../../../XansqlError.js";
 import XQLString from "../XQLString.js";
 
 const UUID_REGEX =
@@ -6,7 +7,10 @@ const UUID_REGEX =
 class XQLUuid extends XQLString {
   constructor() {
     super();
-    this.length(36).regex(UUID_REGEX, "Invalid UUID");
+    this.length(36).regex(
+      UUID_REGEX,
+      (field) => `${formatFieldLabel(field)} must be a valid UUID.`,
+    );
   }
 }
 

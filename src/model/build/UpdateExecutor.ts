@@ -1,4 +1,5 @@
 import type Model from "../Model.js";
+import { runAfterModelHook, runBeforeModelHook } from "../hooks.js";
 import {
   findPrimaryKeyColumn,
   getModelDb,
@@ -17,6 +18,7 @@ import {
   isPlainObject,
   prepareWriteSqlParam,
   quoteIdent,
+  validateBridgeUpdateArgs,
 } from "./sqlUtils.js";
 
 class UpdateExecutor {
@@ -28,7 +30,29 @@ class UpdateExecutor {
 
   async execute(): Promise<Record<string, unknown>[]> {
     const db = getModelDb(this.model);
-    const run = () => this.runInternal();
+    const run = async () => {
+      if (!this.isSubquery) {
+        this.args = await runBeforeModelHook(
+          db,
+          this.model,
+          "update",
+          "beforeUpdate",
+          this.args,
+        );
+      }
+      const result = await this.runInternal();
+      if (!this.isSubquery) {
+        return runAfterModelHook(
+          db,
+          this.model,
+          "update",
+          "afterUpdate",
+          result,
+          this.args,
+        );
+      }
+      return result;
+    };
 
     const useTx = !this.isSubquery && (this.args.transaction ?? !db.inTransaction);
     if (useTx) {
@@ -41,26 +65,8 @@ class UpdateExecutor {
     const db = getModelDb(this.model);
     const engine = db.config.dialect.engine;
     const pkCol = findPrimaryKeyColumn(this.model);
-    const data = this.args.data;
-
-    if (!isPlainObject(data)) {
-      throw new Error(
-        `Expected "data" for "${this.model.table}.update" to be an object.`,
-      );
-    }
-    if (
-      !this.args.where ||
-      (!isPlainObject(this.args.where) && !Array.isArray(this.args.where))
-    ) {
-      throw new Error(
-        `"where" is required for "${this.model.table}.update".`,
-      );
-    }
-    if (pkCol in data) {
-      throw new Error(
-        `Cannot update primary key "${pkCol}" in "${this.model.table}".`,
-      );
-    }
+    validateBridgeUpdateArgs(this.model, this.args);
+    const data = this.args.data as Record<string, unknown>;
 
     const matchingRows = await new FindExecutor(
       {
@@ -68,6 +74,7 @@ class UpdateExecutor {
         where: this.args.where,
         debug: this.args.debug,
         primary: true,
+        transform: false,
       },
       this.model,
     ).execute();
@@ -153,6 +160,7 @@ class UpdateExecutor {
               where: { [pkCol]: { in: idChunk } },
               debug: false,
               primary: true,
+              transform: false,
             },
             this.model,
           ).execute();
@@ -229,6 +237,8 @@ class UpdateExecutor {
       throw error;
     }
 
+    await db.invalidateCacheTags([this.model.table]);
+
     if (this.isSubquery) {
       return [];
     }
@@ -242,6 +252,7 @@ class UpdateExecutor {
           where: { [pkCol]: { in: idChunk } },
           debug: this.args.debug,
           primary: true,
+          transform: this.args.transform,
         },
         this.model,
       ).execute();

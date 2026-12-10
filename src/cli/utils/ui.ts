@@ -1,8 +1,21 @@
-import chalk from "chalk";
 import ora from "ora";
-import pc from "picocolors";
+import pcImport from "picocolors";
 
-export { chalk, pc };
+const pcMod =
+  typeof (pcImport as { createColors?: unknown }).createColors === "function"
+    ? pcImport
+    : ((pcImport as unknown as { default?: typeof pcImport }).default ?? pcImport);
+
+// picocolors enables ANSI output on Windows even when stdout is piped; match TTY behavior unless forced.
+const colorEnabled =
+  !(Boolean(process.env.NO_COLOR) || process.argv.includes("--no-color")) &&
+  (Boolean(process.env.FORCE_COLOR) ||
+    process.argv.includes("--color") ||
+    (Boolean(process.stdout?.isTTY) && process.env.TERM !== "dumb"));
+
+const pc = pcMod.createColors(colorEnabled);
+
+export { pc };
 
 export function formatDbTag(name: string): string {
   return pc.cyan(`[${name}]`);
@@ -25,7 +38,7 @@ export async function withSpinner<T>(
     }
     return result;
   } catch (error) {
-    spinner.fail(chalk.red(text));
+    spinner.fail(pc.red(text));
     throw error;
   }
 }

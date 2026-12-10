@@ -1,3 +1,4 @@
+import { XansqlError, formatFieldLabel } from "../../XansqlError.js";
 import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLUnion<const T extends readonly XQLField<any>[]> extends XQLField<
@@ -14,8 +15,9 @@ class XQLUnion<const T extends readonly XQLField<any>[]> extends XQLField<
           // try next union member
         }
       }
-      throw new Error(
-        `${field ?? "Value"} does not match any allowed union type`,
+      throw new XansqlError(
+        `${formatFieldLabel(field)} does not match any allowed union type.`,
+        { code: "INVALID_TYPE", field },
       );
     });
   }

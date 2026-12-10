@@ -1,3 +1,4 @@
+import { XansqlError, formatFieldLabel } from "../../XansqlError.js";
 import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLEnum<T extends readonly string[]> extends XQLField<T[number]> {
@@ -6,8 +7,9 @@ class XQLEnum<T extends readonly string[]> extends XQLField<T[number]> {
     this.meta.enumValues = values;
     this[SUBSCRIBE]("enum", (val, field) => {
       if (!values.includes(val)) {
-        throw new Error(
-          `${field ?? "Value"} must be one of: ${values.join(", ")}`,
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be one of: ${values.join(", ")}.`,
+          { code: "INVALID_VALUE", field },
         );
       }
     });

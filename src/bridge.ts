@@ -1,5 +1,6 @@
 import type { Router as ClientRouter } from "httpseal/client";
 import type { Router as ServerRouter } from "httpseal/server";
+import { XansqlError } from "./XansqlError.js";
 import type Model from "./model/Model.js";
 import type { XansqlBridgeAction, XansqlConfig } from "./types.js";
 
@@ -66,6 +67,77 @@ export function serializeBridgePayload(value: unknown): unknown {
     }
   }
   return value;
+}
+
+type SerializedBridgeError = {
+  __xanType: "Error";
+  name: string;
+  message: string;
+  code?: string;
+  model?: string;
+  table?: string;
+  field?: string;
+  action?: string;
+  dbCode?: string | number;
+};
+
+export function serializeBridgeError(err: unknown): SerializedBridgeError {
+  if (err instanceof XansqlError) {
+    return {
+      __xanType: "Error",
+      name: err.name,
+      message: err.message,
+      code: err.code,
+      ...(err.model !== undefined ? { model: err.model } : {}),
+      ...(err.table !== undefined ? { table: err.table } : {}),
+      ...(err.field !== undefined ? { field: err.field } : {}),
+      ...(err.action !== undefined ? { action: err.action } : {}),
+      ...(err.dbCode !== undefined ? { dbCode: err.dbCode } : {}),
+    };
+  }
+  if (err instanceof Error) {
+    const code = (err as { code?: unknown }).code;
+    return {
+      __xanType: "Error",
+      name: err.name || "Error",
+      message: err.message,
+      code: "BRIDGE_ERROR",
+      ...(typeof code === "string" || typeof code === "number"
+        ? { dbCode: code }
+        : {}),
+    };
+  }
+  return {
+    __xanType: "Error",
+    name: "Error",
+    message: String(err),
+    code: "BRIDGE_ERROR",
+  };
+}
+
+export function deserializeBridgeError(value: unknown): XansqlError | null {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    (value as Record<string, unknown>).__xanType !== "Error"
+  ) {
+    return null;
+  }
+  const rec = value as Record<string, unknown>;
+  const message =
+    typeof rec.message === "string" ? rec.message : "Bridge RPC error.";
+  return new XansqlError(message, {
+    code: typeof rec.code === "string" ? rec.code : "BRIDGE_ERROR",
+    model: typeof rec.model === "string" ? rec.model : undefined,
+    table: typeof rec.table === "string" ? rec.table : undefined,
+    field: typeof rec.field === "string" ? rec.field : undefined,
+    action: typeof rec.action === "string" ? rec.action : undefined,
+    dbCode:
+      typeof rec.dbCode === "string" || typeof rec.dbCode === "number"
+        ? rec.dbCode
+        : undefined,
+  });
 }
 
 export function deserializeBridgePayload(value: unknown): unknown {
@@ -180,7 +252,12 @@ export class XansqlBridge {
         args: serializeBridgePayload(args),
       },
     });
-    return deserializeBridgePayload(JSON.parse(raw)) as R;
+    const parsed = JSON.parse(raw);
+    const bridgeError = deserializeBridgeError(parsed);
+    if (bridgeError) {
+      throw bridgeError;
+    }
+    return deserializeBridgePayload(parsed) as R;
   }
 
   async uploadFile(file: File): Promise<string> {
@@ -315,8 +392,7 @@ export class XansqlBridge {
               const res = await this.#executeAction(body.model, action, args);
               return ctx.send(serializeBridgePayload(res));
             } catch (err) {
-              const message = err instanceof Error ? err.message : String(err);
-              return ctx.error(message, 400);
+              return ctx.send(serializeBridgeError(err));
             }
           });
 

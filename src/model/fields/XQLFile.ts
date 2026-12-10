@@ -1,3 +1,8 @@
+import {
+  XansqlError,
+  formatFieldLabel,
+  getValueTypeLabel,
+} from "../../XansqlError.js";
 import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLFile extends XQLField<File> {
@@ -5,7 +10,10 @@ class XQLFile extends XQLField<File> {
     super("file");
     this[SUBSCRIBE]("type", (val, field) => {
       if (typeof File === "undefined" || !(val instanceof File)) {
-        throw new Error(`${field ?? "Value"} must be a File`);
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be a File (received ${getValueTypeLabel(val)}).`,
+          { code: "INVALID_TYPE", field },
+        );
       }
     });
 
@@ -18,8 +26,9 @@ class XQLFile extends XQLField<File> {
     this.meta.length = bytes;
     this[SUBSCRIBE]("maxSize", (val, field) => {
       if (val.size > bytes) {
-        throw new Error(
-          `${field ?? "File"} size must be at most ${bytes} bytes`,
+        throw new XansqlError(
+          `${formatFieldLabel(field, "File")} size must be at most ${bytes} bytes.`,
+          { code: "INVALID_RANGE", field },
         );
       }
     });
@@ -30,8 +39,9 @@ class XQLFile extends XQLField<File> {
     this.meta.mimeTypes = types;
     this[SUBSCRIBE]("mime", (val, field) => {
       if (!types.includes(val.type)) {
-        throw new Error(
-          `${field ?? "File"} type must be one of: ${types.join(", ")}`,
+        throw new XansqlError(
+          `${formatFieldLabel(field, "File")} type must be one of: ${types.join(", ")}.`,
+          { code: "INVALID_VALUE", field },
         );
       }
     });

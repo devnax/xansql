@@ -1,6 +1,6 @@
 # xansql
 
-Type-safe, multi-dialect SQL ORM for Node.js and TypeScript with schema-driven migrations, composable relations, parameterized queries, `AsyncLocalStorage` transactions, encrypted browser RPC bridge, and built-in CLI.
+Type-safe, multi-dialect SQL ORM for Node.js and TypeScript with schema-driven migrations, composable relations, parameterized queries, `AsyncLocalStorage` transactions, built-in query caching, structured `XansqlError` handling, encrypted browser RPC bridge, and CLI.
 
 ---
 
@@ -9,8 +9,12 @@ Type-safe, multi-dialect SQL ORM for Node.js and TypeScript with schema-driven m
 - **Multi-dialect:** SQLite (`better-sqlite3`), MySQL (`mysql2/promise`), and PostgreSQL (`pg`) via `xansql/dialect/*`.
 - **Type-safe schemas & inference:** Define models by extending `Model` with `XQL` field builders and validators.
 - **Parameterized SQL:** All query values in `WhereBuilder`, `CreateExecutor`, `UpdateExecutor`, `DeleteExecutor`, `FindExecutor`, and `AggregateExecutor` use bound parameters (`?` / `$N`) with `LIKE` wildcard escaping.
+- **Lifecycle & SQL hooks:** Global `config.hooks` and `Model` methods (`beforeFind`/`afterFind`, `beforeAggregate`/`afterAggregate`, `beforeCreate`/`afterCreate`, `beforeUpdate`/`afterUpdate`, `beforeDelete`/`afterDelete`) plus low-level SQL hooks (`beforeQuery`, `afterQuery`, `onError`, `onReplicaSyncError`).
 - **Relations:** Declarative `XQL.one(...)` and `XQL.many(...)` with nested `select`, `where` (`EXISTS` subqueries), `order`, `limit`, and referential actions (`CASCADE`, `SET NULL`, `RESTRICT`, `NO ACTION`).
 - **Connection-pinned transactions:** `db.transaction()` isolates concurrent async flows via `AsyncLocalStorage`, pins a dedicated pool connection on MySQL/PostgreSQL (or serializes on SQLite), and supports nested `SAVEPOINT`s.
+- **Query caching:** Built-in in-memory LRU/TTL cache or `MemoryCacheAdapter`, `FileCacheAdapter`, and `RedisCacheAdapter` (`xansql/cache/*`) with per-query `{ cache }` options and transaction-safe, relation-aware write invalidation.
+- **Dynamic sharding:** Route queries, mutations, transactions, and cache dynamically across keyed/hashed/resolved shard `Dialect`s via `{ shard }` or `AsyncLocalStorage`-isolated `db.withShard(key, fn)`.
+- **Unified error handling (`XansqlError`):** Consistent field validation and database errors carrying `code`, `model`, `table`, `field`, `action`, and `dbCode` on both server and browser bridge.
 - **Encrypted browser bridge:** Optional `httpseal` RPC bridge (`db.serve()`) executing allowlisted `Model` actions on the server (no raw SQL accepted from browsers) plus chunked file uploads (`XQL.file`, `XQL.photo`).
 - **CLI & Migrations:** `xansql init`, `status`, `push`, `migrate` (with diffing, `--name`, `--status`, `--rollback`, `--force`), `seed`, `make:model`, `list`, and `query`.
 
@@ -106,15 +110,36 @@ const db = new Xansql({
   debug: true,                 // boolean or (log: XansqlQueryLog) => void
   validate: true,              // enable/disable XQL validation on writes (default: true)
   tablePrefix: "app_",         // optional prefix applied to registered model tables
+  idleTimeout: 15 * 60_000,    // optional per-dialect auto-close timeout in ms (reconnects on next query)
   migrations: {
     dir: "./migrations",       // custom migration directory
     table: "_xansql_migrations",
   },
   hooks: {
+    // Low-level SQL hooks
     beforeQuery: async (sql, params) => {},
     afterQuery: async (sql, result, params) => result,
     onError: async (error, sql, params) => {},
     onReplicaSyncError: async ({ error, sql, params, replicaIndex }) => {},
+    // Model lifecycle hooks (also definable as methods on Model subclasses)
+    beforeFind: (args, ctx) => {},
+    afterFind: (results, args, ctx) => results,
+    beforeCreate: (args, ctx) => {},
+    afterCreate: (results, args, ctx) => results,
+    // Also: beforeAggregate/afterAggregate, beforeUpdate/afterUpdate, beforeDelete/afterDelete
+  },
+  cache: {                     // optional (omitted = cache disabled, object = cache enabled)
+    ttl: 60_000,               // default TTL in ms (default: 60000)
+    maxEntries: 500,           // built-in memory LRU capacity (default: 500)
+    // adapter: customAdapter, // optional external store (e.g. Redis)
+  },
+  shards: {                    // optional dynamic shards (map, array, or resolver)
+    nodes: {
+      us: SqliteDialect("./us.sqlite"),
+      eu: SqliteDialect("./eu.sqlite"),
+    },
+    // strategy: "exact",      // "exact" (default) | "hash"
+    // resolve: (key) => SqliteDialect(`./tenants/${key}.sqlite`),
   },
   bridge: {
     basepath: "/xansql",
@@ -128,11 +153,41 @@ const db = new Xansql({
 
 ## Defining Models & `XQL` Fields
 
-Every `XQL` field supports `.nullable()`, `.default(val | fn)`, `.unique()`, and `.index()`.
+Every `XQL` field supports `.nullable()`, `.default(val | fn)`, `.unique()`, `.index()`, and `.transform((value, row) => nextValue)`.
 
 - **Core types:** `XQL.id()`, `XQL.string(maxLen?)`, `XQL.number()` (`.int()`, `.float()`, `.decimal(p, s)`, `.min()`, `.max()`, `.positive()`), `XQL.boolean()`, `XQL.date()` (`.now()`, `.onUpdate()`, `.min()`, `.max()`), `XQL.enum(values)`, `XQL.json<T>()`, `XQL.binary()` (`.maxSize(bytes)`), `XQL.file(maxBytes?)` (`.maxSize(bytes)`, `.mime(types)`).
 - **Structured JSON types:** `XQL.object(shape)`, `XQL.record(key?, value)`, `XQL.union(types)`, `XQL.tuple(items)`, `XQL.array(item)` (`.min()`, `.max()`, `.length()`).
 - **Presets:** `XQL.uuid()`, `XQL.email()`, `XQL.url()`, `XQL.slug()`, `XQL.name()`, `XQL.username()`, `XQL.password(strong?)`, `XQL.phone()`, `XQL.ip()`, `XQL.photo(maxBytes?)`, `XQL.title()`, `XQL.description()`, `XQL.token(length?)`, `XQL.amount()`, `XQL.gender()`, `XQL.status(values)`, `XQL.role(values)`, `XQL.metadata()`, `XQL.key()`, `XQL.value()`, `XQL.createdAt()`, `XQL.updatedAt()`.
+
+### Schema-Level Result Transforms (`.transform()`)
+
+Attach `.transform((value, row) => ...)` to any field to shape query output everywhere that field is read (`find`, `findOne`, `findById`, `paginate`, nested relations, and `create`/`update`/`delete` return payloads) while keeping input types (`create`, `update`, `where`, `order`) unchanged:
+
+```ts
+class UserSchema extends Model {
+  table = "users";
+  schema = {
+    id: XQL.id(),
+    name: XQL.string().transform((v) => v.trim()),
+    email: XQL.email(),
+    password: XQL.password().transform(() => undefined), // omit from results
+    avatar: XQL.photo().transform((key) => `https://cdn.example.com/${key}`),
+    createdAt: XQL.createdAt().transform((d) => d.toISOString()),
+  };
+}
+
+// Nested relations transform automatically too:
+const posts = await PostModel.find({
+  select: { id: true, title: true, author: { name: true, avatar: true } },
+});
+
+// Opt out per query to get raw parsed DB values:
+const rawUser = await UserModel.findById(1, { transform: false });
+```
+
+- Returning `undefined` removes the key from the returned object.
+- Composite fields (`XQL.object`, `XQL.array`, `XQL.record`, `XQL.tuple`) transform nested field schemas recursively before running any outer `.transform()`.
+- Multiple `.transform(...)` calls chain sequentially, and TypeScript infers the final transformed output types on `FindResult`.
 
 ### Relations
 
@@ -242,6 +297,208 @@ await db.transaction(async () => {
   });
 });
 ```
+
+---
+
+## Query Caching
+
+Caching is **disabled by default** when `config.cache` is omitted. Pass `cache: { ... }` (even `{}`) in `new Xansql({ ... })` to enable caching with the built-in in-memory LRU/TTL store or a custom adapter.
+
+### Per-Query `cache` Option
+
+Supported on `find`, `findOne`, `findById`, `aggregate`, `paginate`, `exists`, `count`, `min`, `max`, `sum`, and `avg`:
+
+```ts
+// 1. Boolean (uses config.cache.ttl or default 60s)
+const admins = await UserModel.find({
+  where: { role: "admin" },
+  cache: true,
+});
+
+// 2. Number (TTL in milliseconds)
+const total = await PostModel.count({ status: "published" }, { cache: 30_000 });
+
+// 3. Object (custom TTL, key, extra tags, or opt-out)
+const user = await UserModel.findById(1, {
+  cache: { ttl: 15_000, key: "user:1", tags: ["profile"] },
+});
+
+// Bypass cache
+const fresh = await UserModel.find({ cache: false });
+const fromPrimary = await UserModel.find({ cache: true, primary: true });
+```
+
+### Built-in Cache Adapters (`MemoryCacheAdapter`, `FileCacheAdapter`, `RedisCacheAdapter`)
+
+`xansql` ships cache adapters as separate subpath exports (`"xansql/cache/*"`, matching `"xansql/dialect/*"`):
+
+```ts
+import Xansql from "xansql";
+import MemoryCacheAdapter from "xansql/cache/Memory";
+import FileCacheAdapter from "xansql/cache/File";
+import RedisCacheAdapter from "xansql/cache/Redis";
+
+// 1. In-memory LRU + TTL cache (also used by default when adapter is omitted)
+const dbMem = new Xansql({
+  dialect,
+  cache: { adapter: MemoryCacheAdapter({ maxEntries: 1000, ttl: 60_000 }) },
+});
+
+// 2. File-backed disk cache (preserves Date & Uint8Array, safe hashed filenames)
+const dbDisk = new Xansql({
+  dialect,
+  cache: { adapter: FileCacheAdapter({ dir: "./.xansql-cache", ttl: 60_000 }) },
+});
+
+// 3. Redis cache (pass an existing ioredis / node-redis client, or connection options)
+const dbRedis = new Xansql({
+  dialect,
+  cache: {
+    adapter: RedisCacheAdapter({
+      url: process.env.REDIS_URL, // or client: existingRedisClient
+      prefix: "xansql:cache:",
+      ttl: 60_000,
+    }),
+  },
+});
+```
+
+You can also pass any custom `XansqlCacheAdapter` (`{ get, set, delete?, clear? }`).
+
+### Auto-Invalidation, Manual Purge & Transaction Safety
+
+- **Relation-aware invalidation:** Cached reads automatically track the model's table plus any related tables referenced in `select`, `where`, or `order`. Calling `create()`, `update()`, or `delete()` on any affected model invalidates matching cache entries automatically.
+- **Transaction safety:** Reads inside `db.transaction()` bypass the cache. Write invalidations inside a transaction are buffered until the outer transaction commits (and discarded on rollback).
+- **Manual purge:** Use `db.purgeCache(options?)` (returns purged count), `db.clearCache(tagOrKey?)`, or `UserModel.clearCache()`:
+
+```ts
+await db.purgeCache();                              // purge everything
+await db.purgeCache({ all: true });                 // purge everything
+await db.purgeCache({ expiredOnly: true });         // purge expired entries only
+await db.purgeCache({ key: "user:1" });             // purge by key (or keys: [...])
+await db.purgeCache({ tag: "profile" });            // purge by tag (or tags: [...])
+await db.purgeCache({ table: "users" });            // purge by table (or tables: [...])
+await db.purgeCache({ model: UserModel });          // purge by Model or Schema class (or models: [...])
+await db.purgeCache({ shard: "eu" });               // purge entries for a specific shard
+```
+
+---
+
+## Dynamic Sharding (`{ shard }` & `db.withShard`)
+
+Keep models completely normal (`XQL.id()`, relations, nested writes, transactions, caching all work natively per shard) and route dynamically:
+
+```ts
+const db = new Xansql({
+  dialect: SqliteDialect("./default.sqlite"), // used when no shard is passed or active
+  shards: {
+    nodes: {
+      us: PostgresDialect({ connectionString: process.env.US_DB }),
+      eu: PostgresDialect({ connectionString: process.env.EU_DB }),
+    },
+    // Or hash-routed array: nodes: [d0, d1, d2], strategy: "hash"
+    // Or lazy DB-per-tenant: resolve: (tenantId) => SqliteDialect(`./tenants/${tenantId}.sqlite`)
+  },
+});
+
+// 1. Per-query / mutation / transaction routing
+await UserModel.create({
+  shard: "eu",
+  data: { name: "Alice", email: "alice@eu.dev" },
+});
+const euUsers = await UserModel.find({ shard: "eu", cache: true });
+
+await db.transaction(
+  async () => {
+    await UserModel.create({ data: { name: "Bob", email: "bob@eu.dev" } });
+  },
+  { shard: "eu" },
+);
+
+// 2. Request-scoped middleware (AsyncLocalStorage-isolated across concurrent requests)
+app.use((req, res, next) => {
+  const tenantId = req.headers["x-tenant-id"] as string;
+  db.withShard(tenantId, () => next());
+});
+
+app.get("/users", async (req, res) => {
+  // Automatically uses this request's shard (and isolated cache)
+  res.json(await UserModel.find({ cache: true }));
+});
+```
+
+---
+
+## Lifecycle Hooks (`Model` & `config.hooks`)
+
+Define hooks directly on a `Model` subclass, globally in `config.hooks`, or both. Execution order is `config.hooks.before*` → `model.before*` → query → `model.after*` → `config.hooks.after*`.
+
+Available pairs: `beforeFind`/`afterFind` (covers `find`, `findOne`, `findById`, `paginate`), `beforeAggregate`/`afterAggregate` (covers `aggregate`, `count`, `exists`, `min`, `max`, `sum`, `avg`), `beforeCreate`/`afterCreate`, `beforeUpdate`/`afterUpdate`, and `beforeDelete`/`afterDelete`:
+
+```ts
+class UserSchema extends Model {
+  table = "users";
+  schema = {
+    id: XQL.id(),
+    name: XQL.name(),
+    slug: XQL.slug(),
+    password: XQL.string(),
+    deletedAt: XQL.date().nullable(),
+  };
+
+  beforeCreate(args: any) {
+    const items = Array.isArray(args.data) ? args.data : [args.data];
+    for (const item of items) {
+      item.slug ??= item.name.toLowerCase().replace(/\s+/g, "-");
+    }
+  }
+
+  beforeFind(args: any) {
+    args.where = args.where
+      ? { AND: [args.where, { deletedAt: null }] }
+      : { deletedAt: null };
+  }
+
+  afterFind(results: any[]) {
+    return results.map(({ password, ...rest }) => rest);
+  }
+}
+```
+
+- Hook context `ctx` provides `{ db, model, table, action, shard }`.
+- `beforeFind` / `beforeAggregate` run before cache key lookup, and `afterFind` / `afterAggregate` run before storing into cache.
+- Write hooks (`beforeCreate`/`afterCreate`, `beforeUpdate`/`afterUpdate`, `beforeDelete`/`afterDelete`) run inside the write transaction, so throwing inside a hook rolls back automatically.
+
+---
+
+## Error Handling (`XansqlError`)
+
+All `Model` methods throw `XansqlError` (a subclass of `Error`) with structured metadata so `try/catch` works identically on both the server and the encrypted browser bridge:
+
+```ts
+import { XansqlError } from "xansql";
+
+try {
+  await UserModel.create({
+    data: { name: "User 123", email: "alice@example.com" },
+  });
+} catch (err) {
+  if (err instanceof XansqlError) {
+    console.error({
+      message: err.message, // 'Field "name" has an invalid name format.'
+      code: err.code,       // "INVALID_FORMAT"
+      model: err.model,     // "UserSchema"
+      table: err.table,     // "users"
+      field: err.field,     // "name"
+      action: err.action,   // "create"
+      dbCode: err.dbCode,   // SQL driver error code if thrown by a query
+    });
+  }
+}
+```
+
+- **Error codes:** `REQUIRED_FIELD`, `NULL_NOT_ALLOWED`, `INVALID_TYPE`, `INVALID_FORMAT`, `INVALID_RANGE`, `INVALID_VALUE`, `UNKNOWN_COLUMN`, `INVALID_RELATION`, `INVALID_ARGS`, `BRIDGE_ERROR`, `XANSQL_ERROR`.
+- **Client/server parity:** In browser bridge mode, `Model.create()` and `Model.update()` validate inputs client-side before uploading files or sending `/rpc`, and any server-side validation or database error thrown during `/rpc` is serialized and re-thrown as a matching `XansqlError` in the browser.
 
 ---
 

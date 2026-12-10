@@ -22,7 +22,7 @@ import {
   buildSeedTemplate,
   type InitTemplateOptions,
 } from "../utils/templates.js";
-import { chalk, pc, withSpinner } from "../utils/ui.js";
+import { pc, withSpinner } from "../utils/ui.js";
 
 export type RunInitOptions = InitTemplateOptions & {
   dialect?: DialectEngine;
@@ -83,7 +83,7 @@ export async function runInit(
   let overwrite = Boolean(opts.overwrite);
 
   if (interactive) {
-    promptIntro(chalk.cyan("Xansql Init"));
+    promptIntro(pc.cyan("Xansql Init"));
 
     if (!dbArg) {
       dbName = (
@@ -250,7 +250,7 @@ export async function runInit(
     : undefined;
 
   await withSpinner(
-    `Initializing ${chalk.cyan(dbName)} (${engine})...`,
+    `Initializing ${pc.cyan(dbName)} (${engine})...`,
     async () => {
       ensureDir(dbDir);
       ensureDir(migrationsDir);
@@ -288,6 +288,6 @@ export async function runInit(
         fs.writeFileSync(sampleSeedPath, buildSeedTemplate(), "utf8");
       }
     },
-    `Initialized database ${chalk.bold(dbName)} at ${pc.dim(formatDisplayPath(dbDir))} ${pc.cyan(`(${engine})`)}`,
+    `Initialized database ${pc.bold(dbName)} at ${pc.dim(formatDisplayPath(dbDir))} ${pc.cyan(`(${engine})`)}`,
   );
 }

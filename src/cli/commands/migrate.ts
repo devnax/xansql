@@ -19,7 +19,7 @@ import {
   formatTimestamp,
   getMigrationsDir,
 } from "../utils/fs.js";
-import { chalk, formatDbTag, pc, withSpinner } from "../utils/ui.js";
+import { formatDbTag, pc, withSpinner } from "../utils/ui.js";
 
 type LoadedDb = Awaited<ReturnType<typeof loadDatabase>>["db"];
 
@@ -347,7 +347,7 @@ async function rollbackLastMigration(
       return filename;
     },
     (filename) =>
-      `${formatDbTag(name)} ${chalk.green("Rolled back")} ${pc.bold(lastFile)} ${pc.dim(`(created ${filename})`)}`,
+      `${formatDbTag(name)} ${pc.green("Rolled back")} ${pc.bold(lastFile)} ${pc.dim(`(created ${filename})`)}`,
   );
   void rollbackFilename;
 }
@@ -367,7 +367,7 @@ async function printMigrationStatus(
     : [];
 
   console.log(
-    `${formatDbTag(name)} ${chalk.bold(`Migrations (${files.length}):`)}`,
+    `${formatDbTag(name)} ${pc.bold(`Migrations (${files.length}):`)}`,
   );
   for (const file of files) {
     const badge = applied.has(file)
@@ -428,7 +428,7 @@ export async function runMigrate(
           `Dropping tables for ${name} (--force)...`,
           () => dropAllTablesForForce(db, migrationsDir, migrationsTable),
           (count) =>
-            `${formatDbTag(name)} ${chalk.yellow(`Dropped ${count} table(s)`)} ${pc.dim("(--force)")}`,
+            `${formatDbTag(name)} ${pc.yellow(`Dropped ${count} table(s)`)} ${pc.dim("(--force)")}`,
         );
         void dropped;
       }
@@ -440,7 +440,7 @@ export async function runMigrate(
       );
       if (generated) {
         console.log(
-          `${formatDbTag(name)} ${chalk.cyan("Generated")} ${pc.bold(generated.filename)} ${pc.dim(`(${generated.count} statement(s))`)}`,
+          `${formatDbTag(name)} ${pc.cyan("Generated")} ${pc.bold(generated.filename)} ${pc.dim(`(${generated.count} statement(s))`)}`,
         );
       }
 
@@ -453,7 +453,7 @@ export async function runMigrate(
 
       if (pending.length === 0) {
         console.log(
-          `${formatDbTag(name)} ${chalk.green("Up to date")} ${pc.dim("(no pending migrations)")}`,
+          `${formatDbTag(name)} ${pc.green("Up to date")} ${pc.dim("(no pending migrations)")}`,
         );
         continue;
       }
@@ -479,7 +479,7 @@ export async function runMigrate(
               },
             );
           },
-          `${formatDbTag(name)} ${chalk.green("Applied")} ${pc.bold(file)}`,
+          `${formatDbTag(name)} ${pc.green("Applied")} ${pc.bold(file)}`,
         );
       }
 

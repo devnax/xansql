@@ -1,4 +1,7 @@
+import { XansqlError, formatFieldLabel } from "../../XansqlError.js";
+
 export const SUBSCRIBE = Symbol("subscribe");
+export const TRANSFORM = Symbol("transform");
 
 export type XQLFieldKind =
   | "id"
@@ -46,14 +49,41 @@ export function isPlainObject(
 
 export type NullableField<F extends XQLField<any>, T> = Omit<
   F,
-  "_valueType"
+  "_valueType" | "_outputType"
 > & {
   readonly _valueType: T | null;
+} & (F extends { readonly _outputType: infer R }
+    ? { readonly _outputType: R | null }
+    : {});
+
+export type InferFieldOutput<F> = F extends { readonly _outputType: infer R }
+  ? R
+  : F extends { readonly _valueType: infer U }
+    ? U
+    : F extends XQLField<infer U>
+      ? U
+      : never;
+
+export type TransformField<F extends XQLField<any>, R> = Omit<
+  F,
+  "_outputType"
+> & {
+  readonly _outputType: R;
 };
+
+export type XQLFieldTransform<T, R = unknown> = (
+  value: T,
+  row: Record<string, any>,
+) => R;
 
 const SUBSCRIBERS = new WeakMap<
   XQLField<any>,
   Map<string, (value: unknown, field?: string) => void>
+>();
+
+const TRANSFORMERS = new WeakMap<
+  XQLField<any>,
+  XQLFieldTransform<any, any>[]
 >();
 
 class XQLField<T = unknown> {
@@ -69,11 +99,20 @@ class XQLField<T = unknown> {
       hasDefault: false,
     };
     SUBSCRIBERS.set(this, new Map());
+    TRANSFORMERS.set(this, []);
   }
 
-  nullable(): NullableField<this, T> {
+  nullable(): NullableField<this, this["_valueType"]> {
     this.meta.nullable = true;
-    return this as unknown as NullableField<this, T>;
+    return this as unknown as NullableField<this, this["_valueType"]>;
+  }
+
+  transform<Self extends XQLField<any>, R>(
+    this: Self,
+    fn: XQLFieldTransform<InferFieldOutput<Self>, R>,
+  ): TransformField<Self, R> {
+    TRANSFORMERS.get(this)?.push(fn as XQLFieldTransform<any, any>);
+    return this as unknown as TransformField<Self, R>;
   }
 
   default(value: T | (() => T)): this & { readonly _optionalCreate?: true } {
@@ -93,17 +132,23 @@ class XQLField<T = unknown> {
   }
 
   validate(value: T, field?: string) {
-    const label = field ?? "Field";
+    const label = formatFieldLabel(field, "Field");
 
     if (value === null) {
       if (this.meta.nullable) return;
-      throw new Error(`${label} cannot be null`);
+      throw new XansqlError(`${label} cannot be null.`, {
+        code: "NULL_NOT_ALLOWED",
+        field,
+      });
     }
 
     if (value === undefined) {
       if (this.meta.nullable || this.meta.hasDefault || this.meta.kind === "id")
         return;
-      throw new Error(`${label} is required`);
+      throw new XansqlError(`${label} is required.`, {
+        code: "REQUIRED_FIELD",
+        field,
+      });
     }
 
     const subscribers = SUBSCRIBERS.get(this);
@@ -118,6 +163,18 @@ class XQLField<T = unknown> {
       name,
       callback as (value: unknown, field?: string) => void,
     );
+  }
+
+  [TRANSFORM](value: unknown, row: Record<string, unknown>): unknown {
+    const transformers = TRANSFORMERS.get(this);
+    if (!transformers || transformers.length === 0) {
+      return value;
+    }
+    let current = value;
+    for (const fn of transformers) {
+      current = fn(current, row);
+    }
+    return current;
   }
 }
 

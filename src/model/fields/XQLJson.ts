@@ -1,3 +1,4 @@
+import { XansqlError, formatFieldLabel } from "../../XansqlError.js";
 import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLJson<T = Record<string, unknown>> extends XQLField<T> {
@@ -7,7 +8,10 @@ class XQLJson<T = Record<string, unknown>> extends XQLField<T> {
       try {
         JSON.stringify(val);
       } catch {
-        throw new Error(`${field ?? "Value"} must be JSON-serializable`);
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be JSON-serializable.`,
+          { code: "INVALID_TYPE", field },
+        );
       }
     });
   }

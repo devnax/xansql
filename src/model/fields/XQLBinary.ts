@@ -1,3 +1,8 @@
+import {
+  XansqlError,
+  formatFieldLabel,
+  getValueTypeLabel,
+} from "../../XansqlError.js";
 import XQLField, { SUBSCRIBE } from "./XQLField.js";
 
 class XQLBinary extends XQLField<Uint8Array> {
@@ -5,7 +10,10 @@ class XQLBinary extends XQLField<Uint8Array> {
     super("binary");
     this[SUBSCRIBE]("type", (val, field) => {
       if (!(val instanceof Uint8Array)) {
-        throw new Error(`${field ?? "Value"} must be a Uint8Array or Buffer`);
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be a Uint8Array or Buffer (received ${getValueTypeLabel(val)}).`,
+          { code: "INVALID_TYPE", field },
+        );
       }
     });
   }
@@ -14,8 +22,9 @@ class XQLBinary extends XQLField<Uint8Array> {
     this.meta.length = bytes;
     this[SUBSCRIBE]("maxSize", (val, field) => {
       if (val.byteLength > bytes) {
-        throw new Error(
-          `${field ?? "Value"} must be at most ${bytes} bytes`,
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be at most ${bytes} bytes.`,
+          { code: "INVALID_RANGE", field },
         );
       }
     });

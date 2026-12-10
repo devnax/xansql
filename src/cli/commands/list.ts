@@ -1,6 +1,6 @@
 import { listDatabases } from "../discovery.js";
 import { formatDisplayPath } from "../utils/fs.js";
-import { chalk, pc } from "../utils/ui.js";
+import { pc } from "../utils/ui.js";
 
 export async function runList(rootDir: string): Promise<void> {
   const dbs = listDatabases(rootDir);
@@ -11,8 +11,8 @@ export async function runList(rootDir: string): Promise<void> {
     );
     return;
   }
-  console.log(chalk.bold(`Databases in ${pc.dim(displayRoot)}:`));
+  console.log(pc.bold(`Databases in ${pc.dim(displayRoot)}:`));
   for (const name of dbs) {
-    console.log(`  ${pc.cyan("•")} ${chalk.bold(name)}`);
+    console.log(`  ${pc.cyan("•")} ${pc.bold(name)}`);
   }
 }

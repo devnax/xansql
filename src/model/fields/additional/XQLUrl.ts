@@ -1,3 +1,4 @@
+import { XansqlError, formatFieldLabel } from "../../../XansqlError.js";
 import { SUBSCRIBE } from "../XQLField.js";
 import XQLString from "../XQLString.js";
 
@@ -8,7 +9,10 @@ class XQLUrl extends XQLString {
       try {
         new URL(val);
       } catch {
-        throw new Error(`${field ?? "Value"} must be a valid URL`);
+        throw new XansqlError(
+          `${formatFieldLabel(field)} must be a valid URL.`,
+          { code: "INVALID_FORMAT", field },
+        );
       }
     });
   }

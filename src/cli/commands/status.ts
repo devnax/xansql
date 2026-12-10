@@ -1,6 +1,6 @@
 import { resolveDatabases } from "../discovery.js";
 import { loadDatabase } from "../loader.js";
-import { chalk, pc, withSpinner } from "../utils/ui.js";
+import { pc, withSpinner } from "../utils/ui.js";
 
 export async function runStatus(
   rootDir: string,
@@ -19,12 +19,12 @@ export async function runStatus(
         await db.query("SELECT 1");
       });
       console.log(
-        `${chalk.green("[OK]")} ${chalk.bold(name)} ${pc.dim(`(${engine})`)} — models: ${tables.length ? pc.cyan(tables.join(", ")) : pc.dim("(none)")}`,
+        `${pc.green("[OK]")} ${pc.bold(name)} ${pc.dim(`(${engine})`)} — models: ${tables.length ? pc.cyan(tables.join(", ")) : pc.dim("(none)")}`,
       );
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       console.error(
-        `${chalk.red("[FAIL]")} ${chalk.bold(name)} ${pc.dim(`(${engine})`)} — ${chalk.red(msg)}`,
+        `${pc.red("[FAIL]")} ${pc.bold(name)} ${pc.dim(`(${engine})`)} — ${pc.red(msg)}`,
       );
     } finally {
       await db.close();

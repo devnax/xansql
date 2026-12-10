@@ -1,3 +1,4 @@
+import type { XansqlCacheOption, XansqlShardKey } from "../types.js";
 import type Model from "./Model.js";
 import type XQLField from "./fields/XQLField.js";
 import type XQLID from "./fields/XQLID.js";
@@ -15,8 +16,16 @@ export type InferField<T> = T extends { readonly _valueType: infer U }
     ? U
     : never;
 
+export type InferOutputField<T> = T extends { readonly _outputType: infer R }
+  ? R
+  : InferField<T>;
+
 export type InferSchema<T> = {
   [K in keyof T]: InferField<T[K]>;
+};
+
+export type InferOutputSchema<T> = {
+  [K in keyof T]: InferOutputField<T[K]>;
 };
 
 export type Schema = Record<string, XQLField<any>>;
@@ -40,7 +49,9 @@ export type ScalarKeys<S extends Schema> = {
   string;
 
 export type InferScalarSchema<S extends Schema> = Prettify<{
-  [K in keyof S as S[K] extends XQLMany<any> ? never : K]: InferField<S[K]>;
+  [K in keyof S as S[K] extends XQLMany<any> ? never : K]: InferOutputField<
+    S[K]
+  >;
 }>;
 
 // Order & Limit
@@ -164,6 +175,9 @@ export type FindArgs<
       group?: ScalarKeys<S>[];
       debug?: boolean;
       primary?: boolean;
+      cache?: XansqlCacheOption;
+      shard?: XansqlShardKey;
+      transform?: boolean;
     };
 
 export type FindOneArgs<S extends Schema = Schema> = Omit<
@@ -245,7 +259,7 @@ export type FindResult<
                       TSelect[K],
                       [...Depth, 1]
                     >
-                : InferField<S[K]>;
+                : InferOutputField<S[K]>;
           }>
       : InferScalarSchema<S>
     : InferScalarSchema<S>;
@@ -269,6 +283,8 @@ export type AggregateArgs<S extends Schema = Schema> = {
   limit?: LimitArgs;
   debug?: boolean;
   primary?: boolean;
+  cache?: XansqlCacheOption;
+  shard?: XansqlShardKey;
 };
 
 type AggregateGroupResult<
@@ -344,6 +360,8 @@ export type CreateArgs<S extends Schema = Schema> = {
   select?: SelectArgs<S>;
   transaction?: boolean;
   debug?: boolean;
+  shard?: XansqlShardKey;
+  transform?: boolean;
 };
 
 // Update
@@ -372,6 +390,8 @@ export type UpdateArgs<S extends Schema = Schema> = {
   select?: SelectArgs<S>;
   transaction?: boolean;
   debug?: boolean;
+  shard?: XansqlShardKey;
+  transform?: boolean;
 };
 
 // Delete
@@ -380,6 +400,8 @@ export type DeleteArgs<S extends Schema = Schema> = {
   select?: SelectArgs<S>;
   transaction?: boolean;
   debug?: boolean;
+  shard?: XansqlShardKey;
+  transform?: boolean;
 };
 
 export type CreateData<M extends Model> = CreateDataInput<M["schema"]>;

@@ -1,4 +1,5 @@
 import type Model from "../Model.js";
+import { runAfterModelHook, runBeforeModelHook } from "../hooks.js";
 import { findPrimaryKeyColumn, getModelDb } from "../registry.js";
 import type { DeleteArgs, SelectArgs } from "../types.js";
 import FindExecutor from "./FindExecutor.js";
@@ -23,7 +24,29 @@ class DeleteExecutor {
 
   async execute(): Promise<Record<string, unknown>[]> {
     const db = getModelDb(this.model);
-    const run = () => this.runInternal();
+    const run = async () => {
+      if (!this.isSubquery) {
+        this.args = await runBeforeModelHook(
+          db,
+          this.model,
+          "delete",
+          "beforeDelete",
+          this.args,
+        );
+      }
+      const result = await this.runInternal();
+      if (!this.isSubquery) {
+        return runAfterModelHook(
+          db,
+          this.model,
+          "delete",
+          "afterDelete",
+          result,
+          this.args,
+        );
+      }
+      return result;
+    };
 
     const useTx = !this.isSubquery && (this.args.transaction ?? !db.inTransaction);
     if (useTx) {
@@ -52,6 +75,7 @@ class DeleteExecutor {
         where: this.args.where,
         debug: this.args.debug,
         primary: true,
+        transform: false,
       },
       this.model,
     ).execute();
@@ -79,6 +103,7 @@ class DeleteExecutor {
             where: { [pkCol]: { in: idChunk } },
             debug: false,
             primary: true,
+            transform: false,
           },
           this.model,
         ).execute();
@@ -101,6 +126,7 @@ class DeleteExecutor {
             where: { [pkCol]: { in: idChunk } },
             debug: this.args.debug,
             primary: true,
+            transform: this.args.transform,
           },
           this.model,
         ).execute();
@@ -138,6 +164,8 @@ class DeleteExecutor {
     if (fileRefs.length > 0) {
       await cleanupFileRefs(db, fileRefs);
     }
+
+    await db.invalidateCacheTags([this.model.table]);
 
     return results;
   }

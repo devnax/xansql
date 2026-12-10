@@ -1,13 +1,17 @@
-import type { XansqlQueryOptions } from "../types.js";
+import { enrichXansqlError } from "../XansqlError.js";
+import type { XansqlModelHookContext, XansqlQueryOptions } from "../types.js";
 import AggregateExecutor from "./build/AggregateExecutor.js";
 import CreateExecutor from "./build/CreateExecutor.js";
 import DeleteExecutor from "./build/DeleteExecutor.js";
 import FindExecutor from "./build/FindExecutor.js";
 import UpdateExecutor from "./build/UpdateExecutor.js";
+import { runAfterModelHook, runBeforeModelHook } from "./hooks.js";
 import {
   assertScalarColumn,
   cleanupFileRefs,
   uploadBridgeFiles,
+  validateBridgeCreateData,
+  validateBridgeUpdateArgs,
 } from "./build/sqlUtils.js";
 import { findPrimaryKeyColumn, getModelDb } from "./registry.js";
 import type {
@@ -31,114 +35,398 @@ abstract class Model {
   abstract schema: Schema;
   abstract table: string;
 
+  beforeFind?(
+    args: FindArgs<this["schema"]>,
+    ctx: XansqlModelHookContext,
+  ):
+    | Promise<FindArgs<this["schema"]> | void>
+    | FindArgs<this["schema"]>
+    | void;
+  afterFind?(
+    results: any[],
+    args: FindArgs<this["schema"]>,
+    ctx: XansqlModelHookContext,
+  ): Promise<any[] | void> | any[] | void;
+  beforeAggregate?(
+    args: AggregateArgs<this["schema"]>,
+    ctx: XansqlModelHookContext,
+  ):
+    | Promise<AggregateArgs<this["schema"]> | void>
+    | AggregateArgs<this["schema"]>
+    | void;
+  afterAggregate?(
+    results: any[],
+    args: AggregateArgs<this["schema"]>,
+    ctx: XansqlModelHookContext,
+  ): Promise<any[] | void> | any[] | void;
+  beforeCreate?(
+    args: CreateArgs<this["schema"]>,
+    ctx: XansqlModelHookContext,
+  ):
+    | Promise<CreateArgs<this["schema"]> | void>
+    | CreateArgs<this["schema"]>
+    | void;
+  afterCreate?(
+    results: Record<string, unknown>[],
+    args: CreateArgs<this["schema"]>,
+    ctx: XansqlModelHookContext,
+  ):
+    | Promise<Record<string, unknown>[] | void>
+    | Record<string, unknown>[]
+    | void;
+  beforeUpdate?(
+    args: UpdateArgs<this["schema"]>,
+    ctx: XansqlModelHookContext,
+  ):
+    | Promise<UpdateArgs<this["schema"]> | void>
+    | UpdateArgs<this["schema"]>
+    | void;
+  afterUpdate?(
+    results: Record<string, unknown>[],
+    args: UpdateArgs<this["schema"]>,
+    ctx: XansqlModelHookContext,
+  ):
+    | Promise<Record<string, unknown>[] | void>
+    | Record<string, unknown>[]
+    | void;
+  beforeDelete?(
+    args: DeleteArgs<this["schema"]>,
+    ctx: XansqlModelHookContext,
+  ):
+    | Promise<DeleteArgs<this["schema"]> | void>
+    | DeleteArgs<this["schema"]>
+    | void;
+  afterDelete?(
+    results: Record<string, unknown>[],
+    args: DeleteArgs<this["schema"]>,
+    ctx: XansqlModelHookContext,
+  ):
+    | Promise<Record<string, unknown>[] | void>
+    | Record<string, unknown>[]
+    | void;
+
+  private async runWithError<R>(
+    action: string,
+    fn: () => Promise<R>,
+  ): Promise<R> {
+    try {
+      return await fn();
+    } catch (err) {
+      throw enrichXansqlError(err, {
+        model: this.constructor.name,
+        table: this.table,
+        action,
+      });
+    }
+  }
+
+  private withBridgeShard<T extends Record<string, any>>(
+    db: ReturnType<typeof getModelDb>,
+    payload: T,
+  ): T {
+    if (payload.shard !== undefined) return payload;
+    const active = db.getShard();
+    return active !== undefined ? { ...payload, shard: active } : payload;
+  }
+
+  private withBridgeOptionsShard(
+    db: ReturnType<typeof getModelDb>,
+    options?: boolean | XansqlQueryOptions,
+  ): boolean | XansqlQueryOptions | undefined {
+    const active = db.getShard();
+    if (active === undefined) return options;
+    if (typeof options === "boolean") {
+      return { debug: options, shard: active };
+    }
+    if (options && options.shard !== undefined) return options;
+    return { ...(options ?? {}), shard: active };
+  }
+
   async find<const T extends FindArgs<this["schema"]> = {}>(
     args?: T,
   ): Promise<FindResult<this["schema"], T>[]> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      return db.callBridge<FindResult<this["schema"], T>[]>(
-        this.table,
-        "find",
-        args ?? {},
-      );
-    }
-    return (await new FindExecutor(
-      (args ?? {}) as FindArgs<any>,
-      this,
-    ).execute()) as FindResult<this["schema"], T>[];
+    return this.runWithError("find", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        return db.callBridge<FindResult<this["schema"], T>[]>(
+          this.table,
+          "find",
+          this.withBridgeShard(db, args ?? {}),
+        );
+      }
+      return db.runWithShard(args?.shard, async () => {
+        const activeArgs = await runBeforeModelHook(
+          db,
+          this,
+          "find",
+          "beforeFind",
+          { ...(args ?? {}) } as FindArgs<any>,
+        );
+        return db.runCachedModelRead(
+          this,
+          "find",
+          activeArgs as Record<string, unknown>,
+          activeArgs.cache,
+          Boolean(activeArgs.primary),
+          async () => {
+            const rows = await new FindExecutor(activeArgs, this).execute();
+            return (await runAfterModelHook(
+              db,
+              this,
+              "find",
+              "afterFind",
+              rows,
+              activeArgs,
+            )) as FindResult<this["schema"], T>[];
+          },
+        );
+      });
+    });
   }
 
   async findOne<const T extends FindOneArgs<this["schema"]> = {}>(
     args?: T,
   ): Promise<FindResult<this["schema"], T> | null> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      return db.callBridge<FindResult<this["schema"], T> | null>(
-        this.table,
-        "findOne",
-        args ?? {},
-      );
-    }
-    const results = await this.find({
-      ...(args ?? {}),
-      limit: {
-        take: 1,
-        skip: args?.limit?.skip ?? 0,
-      },
-    } as FindArgs<this["schema"]>);
-    return (results[0] ?? null) as FindResult<this["schema"], T> | null;
+    return this.runWithError("findOne", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        return db.callBridge<FindResult<this["schema"], T> | null>(
+          this.table,
+          "findOne",
+          this.withBridgeShard(db, args ?? {}),
+        );
+      }
+      return db.runWithShard(args?.shard, async () => {
+        const activeArgs = await runBeforeModelHook(
+          db,
+          this,
+          "findOne",
+          "beforeFind",
+          { ...(args ?? {}) } as FindArgs<any>,
+        );
+        return db.runCachedModelRead(
+          this,
+          "findOne",
+          activeArgs as Record<string, unknown>,
+          activeArgs.cache,
+          Boolean(activeArgs.primary),
+          async () => {
+            const rows = await new FindExecutor(
+              {
+                ...activeArgs,
+                limit: {
+                  take: 1,
+                  skip: activeArgs.limit?.skip ?? 0,
+                },
+              },
+              this,
+            ).execute();
+            const transformed = await runAfterModelHook(
+              db,
+              this,
+              "findOne",
+              "afterFind",
+              rows,
+              activeArgs,
+            );
+            return (transformed[0] ?? null) as FindResult<
+              this["schema"],
+              T
+            > | null;
+          },
+        );
+      });
+    });
   }
 
   async findById<const T extends FindByIdArgs<this["schema"]> = {}>(
     id: number | string,
     args?: T,
   ): Promise<FindResult<this["schema"], T> | null> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      return db.callBridge<FindResult<this["schema"], T> | null>(
-        this.table,
-        "findById",
-        { id, options: args },
-      );
-    }
-    const pkCol = findPrimaryKeyColumn(this);
-    return this.findOne({
-      ...(args ?? {}),
-      where: { [pkCol]: id } as WhereArgs<this["schema"]>,
-    } as FindOneArgs<this["schema"]>) as Promise<FindResult<
-      this["schema"],
-      T
-    > | null>;
+    return this.runWithError("findById", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        return db.callBridge<FindResult<this["schema"], T> | null>(
+          this.table,
+          "findById",
+          { id, options: this.withBridgeShard(db, args ?? {}) },
+        );
+      }
+      const pkCol = findPrimaryKeyColumn(this);
+      return db.runWithShard(args?.shard, async () => {
+        const activeArgs = await runBeforeModelHook(
+          db,
+          this,
+          "findById",
+          "beforeFind",
+          {
+            ...(args ?? {}),
+            where: { [pkCol]: id },
+          } as FindArgs<any>,
+        );
+        return db.runCachedModelRead(
+          this,
+          "findById",
+          { __id: id, ...(activeArgs as Record<string, unknown>) },
+          activeArgs.cache,
+          Boolean(activeArgs.primary),
+          async () => {
+            const rows = await new FindExecutor(
+              {
+                ...activeArgs,
+                limit: { take: 1, skip: 0 },
+              },
+              this,
+            ).execute();
+            const transformed = await runAfterModelHook(
+              db,
+              this,
+              "findById",
+              "afterFind",
+              rows,
+              activeArgs,
+            );
+            return (transformed[0] ?? null) as FindResult<
+              this["schema"],
+              T
+            > | null;
+          },
+        );
+      });
+    });
   }
 
   async aggregate<const T extends AggregateArgs<this["schema"]>>(
     args: T,
   ): Promise<AggregateResult<this["schema"], T>[]> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      return db.callBridge<AggregateResult<this["schema"], T>[]>(
-        this.table,
-        "aggregate",
-        args,
-      );
-    }
-    return (await new AggregateExecutor(
-      args as AggregateArgs<any>,
-      this,
-    ).execute()) as AggregateResult<this["schema"], T>[];
+    return this.runWithError("aggregate", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        return db.callBridge<AggregateResult<this["schema"], T>[]>(
+          this.table,
+          "aggregate",
+          this.withBridgeShard(db, args),
+        );
+      }
+      return db.runWithShard(args.shard, async () => {
+        const activeArgs = await runBeforeModelHook(
+          db,
+          this,
+          "aggregate",
+          "beforeAggregate",
+          { ...args } as AggregateArgs<any>,
+        );
+        return db.runCachedModelRead(
+          this,
+          "aggregate",
+          activeArgs as Record<string, unknown>,
+          activeArgs.cache,
+          Boolean(activeArgs.primary),
+          async () => {
+            const rows = await new AggregateExecutor(
+              activeArgs,
+              this,
+            ).execute();
+            return (await runAfterModelHook(
+              db,
+              this,
+              "aggregate",
+              "afterAggregate",
+              rows,
+              activeArgs,
+            )) as AggregateResult<this["schema"], T>[];
+          },
+        );
+      });
+    });
   }
 
   async paginate<const T extends PaginateArgs<this["schema"]>>(
     args: T,
   ): Promise<PaginateResult<this["schema"], T>> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      return db.callBridge<PaginateResult<this["schema"], T>>(
-        this.table,
-        "paginate",
-        args,
-      );
-    }
-    const page = Math.max(1, args.page);
-    const perpage = args.perpage ?? 20;
-    const skip = (page - 1) * perpage;
-    const [results, total] = await Promise.all([
-      this.find({
-        ...(args as FindArgs<this["schema"]>),
-        limit: { take: perpage, skip },
-      }),
-      this.count(args.where, {
-        debug: args.debug,
-        primary: args.primary,
-      }),
-    ]);
-    return {
-      total,
-      page,
-      perpage,
-      pages: Math.ceil(total / perpage),
-      results: results as unknown as FindResult<this["schema"], T>[],
-    };
+    return this.runWithError("paginate", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        return db.callBridge<PaginateResult<this["schema"], T>>(
+          this.table,
+          "paginate",
+          this.withBridgeShard(db, args),
+        );
+      }
+      return db.runWithShard(args.shard, async () => {
+        const activeFindArgs = await runBeforeModelHook(
+          db,
+          this,
+          "paginate",
+          "beforeFind",
+          { ...(args as Record<string, unknown>) } as FindArgs<any>,
+        );
+        const pkCol = findPrimaryKeyColumn(this);
+        const activeCountArgs = await runBeforeModelHook(
+          db,
+          this,
+          "paginate",
+          "beforeAggregate",
+          {
+            where: args.where,
+            select: { [pkCol]: { count: true } },
+            debug: args.debug,
+            primary: args.primary,
+          } as AggregateArgs<any>,
+        );
+        return db.runCachedModelRead(
+          this,
+          "paginate",
+          activeFindArgs as Record<string, unknown>,
+          activeFindArgs.cache,
+          Boolean(activeFindArgs.primary),
+          async () => {
+            const page = Math.max(1, args.page);
+            const perpage = args.perpage ?? 20;
+            const skip = (page - 1) * perpage;
+            const [rawResults, rawCount] = await Promise.all([
+              new FindExecutor(
+                {
+                  ...activeFindArgs,
+                  limit: { take: perpage, skip },
+                },
+                this,
+              ).execute(),
+              new AggregateExecutor(activeCountArgs, this).execute(),
+            ]);
+            const [results, countRows] = await Promise.all([
+              runAfterModelHook(
+                db,
+                this,
+                "paginate",
+                "afterFind",
+                rawResults,
+                activeFindArgs,
+              ),
+              runAfterModelHook(
+                db,
+                this,
+                "paginate",
+                "afterAggregate",
+                rawCount,
+                activeCountArgs,
+              ),
+            ]);
+            const key = `count_${pkCol}`;
+            const total = countRows.length
+              ? Number((countRows[0] as Record<string, unknown>)[key] ?? 0)
+              : 0;
+            return {
+              total,
+              page,
+              perpage,
+              pages: Math.ceil(total / perpage),
+              results: results as unknown as FindResult<this["schema"], T>[],
+            };
+          },
+        );
+      });
+    });
   }
 
   private normalizeQueryOpts(
@@ -151,39 +439,107 @@ abstract class Model {
     where?: WhereArgs<this["schema"]>,
     options?: boolean | XansqlQueryOptions,
   ): Promise<boolean> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      return db.callBridge<boolean>(this.table, "exists", {
-        where,
-        options,
+    return this.runWithError("exists", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        return db.callBridge<boolean>(this.table, "exists", {
+          where,
+          options: this.withBridgeOptionsShard(db, options),
+        });
+      }
+      const { debug, primary, cache, shard } = this.normalizeQueryOpts(options);
+      const pkCol = findPrimaryKeyColumn(this);
+      return db.runWithShard(shard, async () => {
+        const activeArgs = await runBeforeModelHook(
+          db,
+          this,
+          "exists",
+          "beforeAggregate",
+          {
+            where,
+            select: { [pkCol]: { count: true } },
+            debug,
+            primary,
+          } as AggregateArgs<any>,
+        );
+        return db.runCachedModelRead(
+          this,
+          "exists",
+          { where: activeArgs.where },
+          cache,
+          Boolean(activeArgs.primary),
+          async () => {
+            const raw = await new AggregateExecutor(activeArgs, this).execute();
+            const res = await runAfterModelHook(
+              db,
+              this,
+              "exists",
+              "afterAggregate",
+              raw,
+              activeArgs,
+            );
+            const key = `count_${pkCol}`;
+            const count = res.length
+              ? Number((res[0] as Record<string, unknown>)[key] ?? 0)
+              : 0;
+            return count > 0;
+          },
+        );
       });
-    }
-    return (await this.count(where, options)) > 0;
+    });
   }
 
   async count(
     where?: WhereArgs<this["schema"]>,
     options?: boolean | XansqlQueryOptions,
   ): Promise<number> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      return db.callBridge<number>(this.table, "count", {
-        where,
-        options,
+    return this.runWithError("count", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        return db.callBridge<number>(this.table, "count", {
+          where,
+          options: this.withBridgeOptionsShard(db, options),
+        });
+      }
+      const { debug, primary, cache, shard } = this.normalizeQueryOpts(options);
+      const pkCol = findPrimaryKeyColumn(this);
+      return db.runWithShard(shard, async () => {
+        const activeArgs = await runBeforeModelHook(
+          db,
+          this,
+          "count",
+          "beforeAggregate",
+          {
+            where,
+            select: { [pkCol]: { count: true } },
+            debug,
+            primary,
+          } as AggregateArgs<any>,
+        );
+        return db.runCachedModelRead(
+          this,
+          "count",
+          { where: activeArgs.where },
+          cache,
+          Boolean(activeArgs.primary),
+          async () => {
+            const raw = await new AggregateExecutor(activeArgs, this).execute();
+            const res = await runAfterModelHook(
+              db,
+              this,
+              "count",
+              "afterAggregate",
+              raw,
+              activeArgs,
+            );
+            const key = `count_${pkCol}`;
+            return res.length
+              ? Number((res[0] as Record<string, unknown>)[key] ?? 0)
+              : 0;
+          },
+        );
       });
-    }
-    const { debug, primary } = this.normalizeQueryOpts(options);
-    const pkCol = findPrimaryKeyColumn(this);
-    const res = await this.aggregate({
-      where,
-      select: {
-        [pkCol]: { count: true },
-      } as AggregateArgs<this["schema"]>["select"],
-      debug,
-      primary,
     });
-    const key = `count_${pkCol}`;
-    return res.length ? Number((res[0] as Record<string, unknown>)[key] ?? 0) : 0;
   }
 
   private async runColumnAggregate(
@@ -193,19 +549,51 @@ abstract class Model {
     options?: boolean | XansqlQueryOptions,
   ): Promise<number | null> {
     assertScalarColumn(this, column, fn);
-    const { debug, primary } = this.normalizeQueryOpts(options);
-    const res = await this.aggregate({
-      where,
-      select: {
-        [column]: { [fn]: true },
-      } as AggregateArgs<this["schema"]>["select"],
-      debug,
-      primary,
+    const db = getModelDb(this);
+    const { debug, primary, cache, shard } = this.normalizeQueryOpts(options);
+    return db.runWithShard(shard, async () => {
+      const activeArgs = await runBeforeModelHook(
+        db,
+        this,
+        fn,
+        "beforeAggregate",
+        {
+          where,
+          select: { [column]: { [fn]: true } },
+          debug,
+          primary,
+        } as AggregateArgs<any>,
+      );
+      return db.runCachedModelRead(
+        this,
+        fn,
+        { column, where: activeArgs.where },
+        cache,
+        Boolean(activeArgs.primary),
+        async () => {
+          const raw = await new AggregateExecutor(activeArgs, this).execute();
+          const res = await runAfterModelHook(
+            db,
+            this,
+            fn,
+            "afterAggregate",
+            raw,
+            activeArgs,
+          );
+          const key = `${fn}_${column}`;
+          if (!res.length) return null;
+          const val = (res[0] as Record<string, unknown>)[key];
+          return val === null || val === undefined ? null : Number(val);
+        },
+      );
     });
-    const key = `${fn}_${column}`;
-    if (!res.length) return null;
-    const val = (res[0] as Record<string, unknown>)[key];
-    return val === null || val === undefined ? null : Number(val);
+  }
+
+  async clearCache(): Promise<void> {
+    return this.runWithError("clearCache", async () => {
+      const db = getModelDb(this);
+      await db.clearCache(this.table);
+    });
   }
 
   async min(
@@ -213,15 +601,17 @@ abstract class Model {
     where?: WhereArgs<this["schema"]>,
     options?: boolean | XansqlQueryOptions,
   ): Promise<number | null> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      return db.callBridge<number | null>(this.table, "min", {
-        column,
-        where,
-        options,
-      });
-    }
-    return this.runColumnAggregate("min", column, where, options);
+    return this.runWithError("min", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        return db.callBridge<number | null>(this.table, "min", {
+          column,
+          where,
+          options: this.withBridgeOptionsShard(db, options),
+        });
+      }
+      return this.runColumnAggregate("min", column, where, options);
+    });
   }
 
   async max(
@@ -229,15 +619,17 @@ abstract class Model {
     where?: WhereArgs<this["schema"]>,
     options?: boolean | XansqlQueryOptions,
   ): Promise<number | null> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      return db.callBridge<number | null>(this.table, "max", {
-        column,
-        where,
-        options,
-      });
-    }
-    return this.runColumnAggregate("max", column, where, options);
+    return this.runWithError("max", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        return db.callBridge<number | null>(this.table, "max", {
+          column,
+          where,
+          options: this.withBridgeOptionsShard(db, options),
+        });
+      }
+      return this.runColumnAggregate("max", column, where, options);
+    });
   }
 
   async sum(
@@ -245,15 +637,17 @@ abstract class Model {
     where?: WhereArgs<this["schema"]>,
     options?: boolean | XansqlQueryOptions,
   ): Promise<number | null> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      return db.callBridge<number | null>(this.table, "sum", {
-        column,
-        where,
-        options,
-      });
-    }
-    return this.runColumnAggregate("sum", column, where, options);
+    return this.runWithError("sum", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        return db.callBridge<number | null>(this.table, "sum", {
+          column,
+          where,
+          options: this.withBridgeOptionsShard(db, options),
+        });
+      }
+      return this.runColumnAggregate("sum", column, where, options);
+    });
   }
 
   async avg(
@@ -261,92 +655,112 @@ abstract class Model {
     where?: WhereArgs<this["schema"]>,
     options?: boolean | XansqlQueryOptions,
   ): Promise<number | null> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      return db.callBridge<number | null>(this.table, "avg", {
-        column,
-        where,
-        options,
-      });
-    }
-    return this.runColumnAggregate("avg", column, where, options);
+    return this.runWithError("avg", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        return db.callBridge<number | null>(this.table, "avg", {
+          column,
+          where,
+          options: this.withBridgeOptionsShard(db, options),
+        });
+      }
+      return this.runColumnAggregate("avg", column, where, options);
+    });
   }
 
   async create<const T extends CreateArgs<this["schema"]>>(
     args: T,
   ): Promise<FindResult<this["schema"], T>[]> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      const uploadedRefs: string[] = [];
-      try {
-        const preparedData = await uploadBridgeFiles(
-          db,
-          this,
-          args.data,
-          "create",
-          uploadedRefs,
-        );
-        return await db.callBridge<FindResult<this["schema"], T>[]>(
-          this.table,
-          "create",
-          { ...args, data: preparedData },
-        );
-      } catch (error) {
-        await cleanupFileRefs(db, uploadedRefs);
-        throw error;
+    return this.runWithError("create", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        if (typeof this.beforeCreate !== "function") {
+          validateBridgeCreateData(db, this, args.data);
+        }
+        const uploadedRefs: string[] = [];
+        try {
+          const preparedData = await uploadBridgeFiles(
+            db,
+            this,
+            args.data,
+            "create",
+            uploadedRefs,
+          );
+          return await db.callBridge<FindResult<this["schema"], T>[]>(
+            this.table,
+            "create",
+            this.withBridgeShard(db, { ...args, data: preparedData }),
+          );
+        } catch (error) {
+          await cleanupFileRefs(db, uploadedRefs);
+          throw error;
+        }
       }
-    }
-    return (await new CreateExecutor(
-      args as CreateArgs<any>,
-      this,
-    ).execute()) as FindResult<this["schema"], T>[];
+      return db.runWithShard(args.shard, () =>
+        new CreateExecutor(
+          args as CreateArgs<any>,
+          this,
+        ).execute() as Promise<FindResult<this["schema"], T>[]>,
+      );
+    });
   }
 
   async update<const T extends UpdateArgs<this["schema"]>>(
     args: T,
   ): Promise<FindResult<this["schema"], T>[]> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      const uploadedRefs: string[] = [];
-      try {
-        const preparedData = await uploadBridgeFiles(
-          db,
-          this,
-          args.data,
-          "update",
-          uploadedRefs,
-        );
-        return await db.callBridge<FindResult<this["schema"], T>[]>(
-          this.table,
-          "update",
-          { ...args, data: preparedData },
-        );
-      } catch (error) {
-        await cleanupFileRefs(db, uploadedRefs);
-        throw error;
+    return this.runWithError("update", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        if (typeof this.beforeUpdate !== "function") {
+          validateBridgeUpdateArgs(this, args);
+        }
+        const uploadedRefs: string[] = [];
+        try {
+          const preparedData = await uploadBridgeFiles(
+            db,
+            this,
+            args.data,
+            "update",
+            uploadedRefs,
+          );
+          return await db.callBridge<FindResult<this["schema"], T>[]>(
+            this.table,
+            "update",
+            this.withBridgeShard(db, { ...args, data: preparedData }),
+          );
+        } catch (error) {
+          await cleanupFileRefs(db, uploadedRefs);
+          throw error;
+        }
       }
-    }
-    return (await new UpdateExecutor(
-      args as UpdateArgs<any>,
-      this,
-    ).execute()) as FindResult<this["schema"], T>[];
+      return db.runWithShard(args.shard, () =>
+        new UpdateExecutor(
+          args as UpdateArgs<any>,
+          this,
+        ).execute() as Promise<FindResult<this["schema"], T>[]>,
+      );
+    });
   }
 
   async delete<const T extends DeleteArgs<this["schema"]>>(
     args: T,
   ): Promise<FindResult<this["schema"], T>[]> {
-    const db = getModelDb(this);
-    if (db.isBridgeClient) {
-      return db.callBridge<FindResult<this["schema"], T>[]>(
-        this.table,
-        "delete",
-        args,
+    return this.runWithError("delete", async () => {
+      const db = getModelDb(this);
+      if (db.isBridgeClient) {
+        return db.callBridge<FindResult<this["schema"], T>[]>(
+          this.table,
+          "delete",
+          this.withBridgeShard(db, args),
+        );
+      }
+      return db.runWithShard(args.shard, () =>
+        new DeleteExecutor(
+          args as DeleteArgs<any>,
+          this,
+        ).execute() as Promise<FindResult<this["schema"], T>[]>,
       );
-    }
-    return (await new DeleteExecutor(
-      args as DeleteArgs<any>,
-      this,
-    ).execute()) as FindResult<this["schema"], T>[];
+    });
   }
 }
 

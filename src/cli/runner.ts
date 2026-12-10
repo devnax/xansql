@@ -12,7 +12,7 @@ import {
   runStatus,
 } from "./commands/index.js";
 import { getXansqlRoot } from "./discovery.js";
-import { chalk, pc } from "./utils/ui.js";
+import { pc } from "./utils/ui.js";
 
 type GlobalOptions = {
   dir?: string;
@@ -24,7 +24,7 @@ export async function runCli(argv: string[]): Promise<void> {
 
   program
     .name("xansql")
-    .description(chalk.cyan("Xansql CLI"))
+    .description(pc.cyan("Xansql CLI"))
     .showHelpAfterError(pc.dim('(Run "xansql --help" for usage)'))
     .option("--db <name>", "Target database name")
     .option("--dir <path>", "Custom xansql root folder (default: ./xansql)");
