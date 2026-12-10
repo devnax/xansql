@@ -9,5 +9,4 @@ yarn.lock
 bun.lock
 .xanix
 dist
-/xansql
 .DS_Store
