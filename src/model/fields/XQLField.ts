@@ -105,6 +105,7 @@ export type XQLFieldMeta<T = unknown> = {
   enumValues?: readonly string[];
   mimeTypes?: readonly string[];
   seed?: XQLFieldSeedSource<any>;
+  hasTransform?: boolean;
 };
 
 export function isPlainObject(
@@ -179,6 +180,7 @@ class XQLField<T = unknown> {
     this: Self,
     fn: XQLFieldTransform<InferFieldOutput<Self>, R>,
   ): TransformField<Self, R> {
+    this.meta.hasTransform = true;
     TRANSFORMERS.get(this)?.push(fn as XQLFieldTransform<any, any>);
     return this as unknown as TransformField<Self, R>;
   }

@@ -115,6 +115,7 @@ await db.close();
 ### Full-Stack, Realtime & Tooling
 - **[Realtime Updates (SSE & WebSocket)](./realtime.md)** — Query buckets, default SSE over `db.serve()`, optional WebSockets (`transport: "ws"`), `AbortSignal`, `db.emitRealtime()`, pub/sub `adapter`.
 - **[Encrypted Browser Bridge & File Storage](./bridge-and-files.md)** — `httpseal` RPC bridge (`db.serve()`), `bridge.authorized`, Next.js / Express setup, and chunked file uploads (`XQL.file`, `XQL.photo`).
-- **[CLI & Migrations](./cli.md)** — Interactive `xansql init`, `status`, `push`, `migrate`, `seed`, `make:model`, `query`, `replica:sync`, `cache:purge`, `--shard` (and `xql` shorthand).
+- **[CLI & Migrations](./cli.md)** — Interactive `xansql init`, `status`, `push`, `migrate`, `seed`, `make:model`, `query`, `replica:sync`, `cache:purge`, `studio` (and `xql` shorthand).
+- **[Xansql Studio (`xql studio`)](./studio.md)** — Local web UI for browsing/editing rows, relation visualization, Faker seeding, CSV/JSON/SQL exports, SQL console, replica sync, and cache purging.
 - **[Schema-Driven Seeding (`XQL.*.seed()` & `xansql seed`)](./seed.md)** — Fake data generation with `@faker-js/faker`, field `.seed()` aliases/paths/callbacks, constraint inference, and parent relation auto-seeding.
 - **[Full-Stack Examples & Recipes](./examples.md)** — Copy-paste production examples (Next.js App Router + Realtime SSE + Auth + Uploads, Express + WebSockets + Redis, Multi-Tenant SaaS Sharding).

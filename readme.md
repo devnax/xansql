@@ -643,6 +643,7 @@ npx xansql seed [db] [-m|--model <name>] [-c|--count <n>] [--seed <n>] [--reset]
 npx xansql query "<sql>" [db] [--shard <key>]
 npx xansql replica:sync [db] [-f|--force] [-r|--replica <index>]
 npx xansql cache:purge [db] [-a|--all] [-k|--key <key>] [--tag <tag>] [-t|--table <table>] [--shard <key>] [-e|--expired-only]
+npx xql studio [db] [-p|--port <number>] [--shard <key>] [--no-open]
 ```
 
 Interactive `xansql init` prompts via a feature checklist for Browser Bridge & File Uploads, Query Caching (`built-in`, `MemoryCacheAdapter`, `FileCacheAdapter`, `RedisCacheAdapter`), Realtime Updates (`SSE` or `WebSocket`), `idleTimeout`, Dynamic Sharding, Read Replicas, Lifecycle Hooks, and Debug logging.

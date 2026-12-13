@@ -8,3 +8,4 @@ export { runQuery } from "./query.js";
 export { runReplicaSync } from "./replicaSync.js";
 export { runSeed } from "./seed.js";
 export { runStatus } from "./status.js";
+export { runStudio } from "./studio.js";

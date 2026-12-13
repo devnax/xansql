@@ -11,6 +11,7 @@ import {
   runReplicaSync,
   runSeed,
   runStatus,
+  runStudio,
 } from "./commands/index.js";
 import { getXansqlRoot } from "./discovery.js";
 import type { InitCacheAdapter } from "./utils/templates.js";
@@ -359,6 +360,28 @@ export async function runCli(argv: string[]): Promise<void> {
         },
       ) => {
         await runCachePurge(getRoot(), resolveDbArg(db), options);
+      },
+    );
+
+  program
+    .command("studio")
+    .description("Launch local Xansql Studio web UI to inspect, seed, export, and query your DB")
+    .argument("[db]", "Database name")
+    .option("-p, --port <number>", "Local port for Studio server", "4567")
+    .option("--shard <key>", "Default active shard key")
+    .option("--no-open", "Do not open the browser automatically")
+    .action(
+      async (
+        db: string | undefined,
+        options: { port?: string; shard?: string; open?: boolean },
+      ) => {
+        const port =
+          options.port !== undefined ? Number(options.port) : undefined;
+        await runStudio(getRoot(), resolveDbArg(db), {
+          port,
+          shard: options.shard,
+          open: options.open,
+        });
       },
     );
 

@@ -164,3 +164,16 @@ npx xansql cache:purge main --tag profile
 ```
 
 Flags: `-a, --all`, `-k, --key <key>`, `--tag <tag>`, `-t, --table <table>`, `--shard <key>`, `-e, --expired-only`.
+
+---
+
+### `xansql studio [db]` (`xql studio [db]`)
+
+Launch the local web Studio UI ([studio.md](./studio.md)) on `127.0.0.1` to browse/edit data, inspect schema relations, run Faker seeds, export CSV/JSON/SQL, execute raw SQL, sync replicas, and purge cache.
+
+```bash
+npx xql studio main
+npx xql studio main --port 5555 --shard eu --no-open
+```
+
+Flags: `-p, --port <number>` (default `4567`), `--shard <key>`, `--no-open`.
